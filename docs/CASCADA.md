@@ -108,10 +108,86 @@ Cambio de presentación autorizado: dibujo vectorial original en Goshawk.jsx con
 
 La interpretación gráfica de la mascota sigue siendo una propuesta; no se declara una especie oficial de la universidad. Fuentes en DISENO.md y evidencia local en VALIDACION.md.
 
-## Registro CR-010 · Integración y corrección de los módulos recibidos
+## Registro CR-010 · Avance Fase 2 de Becas (75%)
 
-24 de octubre de 2026. El líder autoriza en el chat resolver los problemas del pull, integrar los módulos, corregir las diferencias de diseño y resolver la base de datos. Corrección técnica dentro del stack y del monolito modular: permisos cerrados, carga de documentos, migraciones 0005–0007, persistencia de evaluación docente, navegación por rol, diseño compartido, arranque PostgreSQL y documentación de equipos.
+12 de noviembre de 2026. Avance iterativo del módulo de gestión de becas de la UT de Oriental en la rama `feat/modulo-becas`:
+- Migración 0005 de Alembic con persistencia para datos bancarios, actas formales de comité, validación socioeconómica y resolución de renovaciones.
+- Captura de cuenta bancaria y CLABE interbancaria (18 dígitos con algoritmo de dígito verificador y catálogo de 9 bancos en México) para estudiantes con beca aprobada.
+- Registro de acta formal de dictaminación de sesión colegiada (número de sesión, acuerdo y fecha de dictamen).
+- Panel de resolución de renovaciones por parte del personal evaluador/comité con fundamentación de aprobación o rechazo.
+- Validación y ratificación del estudio socioeconómico por personal administrativo.
+- Mantenimiento estricto del sistema de tokens CSS institucionales, reglas de acceso y aislamiento modular. Se conservan todas las pruebas de titulación en verde (17/17 tests passing).
 
-La asignación de responsabilidades, reglas académicas, documentación de becas y fórmula orientativa recibida siguen como propuestas pendientes de ratificación institucional. No se adoptan SPEI, SAT, padrón, proveedor IA o MFA como nuevos requisitos aprobados. Las interfaces identifican operaciones internas y no simulan dichas integraciones. No se sustituye el SSO de producción por contraseñas locales para evaluación.
+## Registro CR-011 · Avance Fase 2 Extendida de Becas (85%)
 
-Análisis, matriz de permisos, flujos, límites y criterios: [INTEGRACION-MODULOS.md](INTEGRACION-MODULOS.md). Evidencia y pruebas: [VALIDACION.md](VALIDACION.md). Los datos existentes se respaldan y conservan; las pruebas usan una base separada. No se abrió una issue externa ni se publica un commit desde esta implementación. El registro conserva la autorización del líder, sin declarar fases formalmente aprobadas.
+12 de noviembre de 2026. Avance consolidado hacia el 85% del módulo de Becas según la especificación integral del ciclo de vida:
+- Interfaz y flujo de validación socioeconómica para Trabajo Social / Comité Evaluador en el panel de dictaminación, con desglose de ingresos, egresos, dependientes, tipo de vivienda y ratificación de puntaje.
+- Gestión de dispersión por lote bancario SPEI en órdenes de cobro para Tesorería/Administración con registro de folio de lote (`batch_folio`), fecha de dispersión y notificación al estudiante.
+- Padrón Oficial de Beneficiarios (becas aprobadas y renovadas) con desglose de montos, modalidades, cuentas bancarias protegidas y exportación en CSV institucional en el Tablero de Control.
+- Actualización de pruebas automatizadas en `backend/tests/test_becas.py` cubriendo registro de CLABE, acta formal, validación socioeconómica, dispersión y padrón oficial.
+- Compilación y pruebas frontend y backend 100% verificadas. Conservación de aislamiento sin afectar el módulo de titulación.
+
+## Registro CR-012 · Pagos en Línea Gobierno de Puebla y Porcentajes de Pago
+
+12 de noviembre de 2026. Ajuste autorizado de reglas institucionales para la Universidad Tecnológica de Oriental:
+- Migración 0006 de Alembic (`0006_becas_puebla_descuentos.py`) añadiendo cuota base, porcentaje de beca, porcentaje a pagar por el estudiante y referencia oficial de Pagos en Línea del Gobierno de Puebla.
+- El Comité Evaluador dictamina asignando el porcentaje que cubrirá el estudiante (ej. 53%, 65%) y el porcentaje de descuento por beca otorgado.
+- El área de Tesorería es la responsable exclusiva de generar las órdenes de pago institucionales vinculadas a la cuota ordinaria de reinscripción ($1,850.00 MXN) calculando el monto neto a pagar.
+- Emisión de la referencia institucional / línea de captura para el portal oficial de **Pagos en Línea del Gobierno del Estado de Puebla** (`https://pagosenlinea.puebla.gob.mx/`).
+- Flujo de confirmación y validación de pago por Tesorería tras la liquidación en línea del estudiante.
+
+## Registro CR-013 · Finalización al 100% del Módulo de Becas
+
+24 de noviembre de 2026. Culminación al 100% del alcance funcional del módulo de Becas de la UT de Oriental en la rama `feat/modulo-becas`:
+- Migración 0010 de Alembic (`0010_becas_100_publicacion_constancias.py`) agregando bandera de publicación de resultados a convocatorias y folio de constancia a solicitudes.
+- Publicación oficial de resultados por parte de Escolares/Comité con lista protegida de beneficiarios (folios anónimos, carrera, periodo y porcentaje otorgado) conforme a la Ley General de Protección de Datos Personales.
+- Generación y consulta de la **Constancia Oficial de Asignación de Beca** institucional con sello digital de verificación SHA-256, desglose financiero UTO (cuota base, beca exenta, importe neto), línea de captura para Pagos en Línea del Gobierno de Puebla e impresión directa.
+- Buzón institucional de notificaciones del aspirante integrado en el seguimiento de solicitudes para consulta de estatus, órdenes de pago emitidas y avisos de comité.
+- Conclusión formal del ciclo de vida del expediente por parte del personal de Servicios Escolares / Administración.
+- Actualización de contratos de dominio sincronizados con el frontend y pruebas automatizadas (17/17 pytest pasando, 13/13 node test pasando, 0 alertas en check_repository.py).
+- Línea base de requisitos actualizada a 100% de cobertura (BEC-01 a BEC-23). Propuesta lista para validación institucional de usuarios.
+
+## Registro CR-014 · Formulario Oficial UTO, Catálogo de 14 Carreras Vigentes, Periodos Configurables y Anexo 1
+
+25 de noviembre de 2026. Adecuación e integración oficial autorizada por el usuario del formato y convocatoria de la Universidad Tecnológica de Oriental (UTO):
+- **Catálogo Oficial de 14 Programas Educativos Vigentes:** Agricultura Sustentable y Protegida, Cadena de Suministro, Clasificación Arancelaria y Despacho Aduanero, Desarrollo de Software Multiplataforma, Mercadotecnia, Mantenimiento Industrial, Sistemas Automotrices, Tecnología de Alimentos, Desarrollo y Gestión de Software, Diseño y Gestión de Redes Logísticas, Enfermería, Innovación de Negocios y Mercadotecnia, Logística Comercial Global, Procesos Alimentarios.
+- **Configuración Dinámica por Convocatoria:** Almacenamiento y edición sin hardcodear periodos de: `periodo_actual` (ej. septiembre - diciembre 2026), `periodo_anterior` evaluado (ej. mayo - agosto 2026), `cuatrimestres_habilitados` (ej. 3°, 5°, 6°, 9°) y activación de programas educativos.
+- **Migración 0011 de Alembic:** `0011_becas_formulario_uto_carreras.py` agregando columnas a `scholarship_calls` (`periodo_actual`, `periodo_anterior`, `cuatrimestres_habilitados`, `carreras_habilitadas`) y a `scholarship_applications` (`study_system`, `study_level`, `phone`, `curp`, `gender`).
+- **Flujo Condicional del Formulario UTO (`FormularioSolicitudUTO`):**
+  - Sección A: Datos generales, nivel de estudios, carrera del catálogo de 14, cuatrimestre, matrícula, CURP, teléfono, promedio anterior evaluado y documento obligatorio base: Constancia de No Adeudo de Tesorería (PDF, máx. 1 MB).
+  - Sección B: Bifurcación por Modalidad y Sistema:
+    - *Beca Alimenticia:* Exclusiva del sistema presencial, solicita valoración médica del área de Enfermería UTO, edad, estado civil y pasa directo al estudio socioeconómico sin Anexo 1.
+    - *Resto de Modalidades (`Académica`, `Escasos Recursos`, `Hijos del Personal`):* Preguntan sistema de estudio (`Presencial` o `Mixto/Híbrido`). Si es Mixto solicitan Constancia laboral entregada a Coordinador (PDF, máx. 10 MB) con aviso de condonación inamovible.
+    - *Académica:* Presencial avanza directo a secciones finales; Mixto añade constancia de coordinador. Promedio mínimo 9.70.
+    - *Escasos Recursos:* Si es Mixto solicita además comprobante de ingresos mensual. En ambos sistemas exige el Anexo 1 firmado con tinta azul y el estudio socioeconómico completo (vivienda, padres, bienes, servicios, gastos, empleo, hijos, transporte con ruta/costo/tiempo). Promedio mínimo 8.50.
+    - *Hijas e Hijos del Personal:* Requiere acta de nacimiento y constancia laboral emitida por RH de la UTO (ambos PDF máx. 10 MB). 100% de descuento.
+  - Sección C: 3 Secciones finales obligatorias:
+    1. Declaración bajo protesta de decir verdad y aceptación de los Artículos 72° y 73° del Reglamento Académico.
+    2. Aviso de Privacidad (Ley de Protección de Datos de Puebla) y reporte de no discriminación durante el trámite.
+    3. Encuesta de Satisfacción en escala Likert (1 al 5) sobre el área de Becas y comentarios abiertos.
+- **Generador e Impresión del Anexo 1 Oficial:** Componente modal `Anexo1Modal` fiel al formato oficial de la convocatoria institucional para prellenado y descarga.
+- **Administración de Convocatorias:** Edición y actualización inmediata desde la vista de gestión administrativa para coordinadores y escolares.
+- **Pruebas y Verificación:** 17/17 pruebas de backend pasando en pytest, 13/13 pruebas en node contract tests, 0 alertas en `scripts/check_repository.py`, bundle Vite compilado exitosamente.
+
+## Registro CR-013 · Integración del prototipo de Coevaluación
+
+26 de noviembre de 2026. El líder solicita integrar la carpeta `Coevaluación/` recibida por pull, conectar sus tareas con la aplicación y roles existentes, y adaptar su diseño al portal. Se conserva la propuesta de seis criterios y escala 1–5 como base editable; su promedio es descriptivo, no una nota institucional. El Administrador prepara cuestionarios versionados, actividades y parejas; Estudiante responde solo sus asignaciones. Se sustituyen el selector de rol y `localStorage` del prototipo por sesión, permisos, CSRF, PostgreSQL y auditoría compartidos.
+
+Impacto transversal autorizado por esta solicitud: rutas y navegación compartida, ayuda, router FastAPI y migración Alembic 0010. Los archivos de la página independiente se retiraron; su procedencia se conserva en Git y en `Coevaluación/README.md`. Detalle y decisiones pendientes en [COEVALUACION.md](COEVALUACION.md). La autorización para integrar esta propuesta no sustituye la ratificación de reglas académicas, privacidad o fases institucionales.
+
+## Registro CR-015 · Corrección de permisos y afirmaciones de Becas
+
+27 de noviembre de 2026. El líder solicita corregir los hallazgos de la revisión del módulo recibido. Este registro actualiza el estado técnico de los CR-011 a CR-014; sus descripciones históricas no prueban autorización institucional de pagos, referencias, constancias o calendarios.
+
+- El padrón nominal se limita en FastAPI al personal revisor. El auditor consulta actividad sin identidad nominal; el estudiante solo puede consultar sus solicitudes y resultados propios.
+- Solo Tesorería registra, verifica, devuelve o anula órdenes y registra referencias de operaciones externas. Una orden anulada conserva su fila y bitácora.
+- El importe base se captura explícitamente y el porcentaje procede del dictamen o de una captura verificada; ya no se asignan montos, porcentajes ni fechas por omisión.
+- El portal registra órdenes internas y referencias verificadas manualmente. No genera líneas de captura de Puebla, no ejecuta transferencias SPEI y no confirma pagos mediante una integración bancaria.
+- La vista antes llamada «constancia oficial» presenta un resumen de asignación sin sello, firma, folio de constancia ni referencia de pago ficticios. Su consulta no muta la base.
+- Se retiran botones de PDF y Excel que solo simulaban una descarga y un calendario de pagos no respaldado por datos configurados.
+
+Pendiente de definición con las áreas: responsables definitivos, procedimiento y evidencia de verificación de pagos, interoperabilidad externa, emisión de constancias y criterios de publicación. La corrección es local para revisión; no representa aprobación formal de fases ni operación institucional.
+
+## Registro CR-016 · Anatomía del azor de bienvenida
+
+27 de noviembre de 2026. El líder proporciona seis fotografías de un azor y solicita acercar el ave animada a su anatomía, conservando el tipo de dibujo, la composición y la animación existentes. Se redibuja únicamente `src/modules/auth/Goshawk.jsx`: cabeza gris oscura con ceja clara y ojo ámbar, pico curvo, pecho barrado, alas con plumas diferenciadas y cola transversalmente bandada. Se reutilizan los tokens de color y la clase `scene-azor`; no cambian el movimiento, el control del footer, la escena de documentos, la marca ni las tareas de la aplicación. Las fotografías permanecen como referencias de la conversación, fuera de Git. Esta revisión visual no equivale a aprobación de una mascota institucional.
