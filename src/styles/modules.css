@@ -545,3 +545,375 @@
     display: none !important;
   }
 }
+
+/* ===== Análisis cuantitativo de evaluación docente ===== */
+
+.quantitative-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+  margin: 24px 0;
+}
+
+.quantitative-card {
+  min-width: 0;
+  padding: 0 0 0 20px;
+}
+
+.quantitative-strength {
+  border-left: 3px solid var(--brand);
+}
+
+.quantitative-improvement {
+  border-left: 3px solid var(--gold);
+}
+
+.quantitative-card h4 {
+  font-size: 14px;
+  font-weight: 550;
+  margin: 0 0 12px;
+}
+
+.quantitative-score {
+  display: block;
+  font-size: 40px;
+  font-weight: 450;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0;
+}
+
+.quantitative-strength .quantitative-score {
+  color: var(--brand);
+}
+
+.quantitative-improvement .quantitative-score {
+  color: var(--gold);
+}
+
+.quantitative-card p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 8px 0 24px;
+}
+
+.quantitative-card ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.quantitative-card li {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.quantitative-card li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quantitative-card li strong {
+  flex-shrink: 0;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 650px) {
+  .quantitative-results {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+}
+
+@media print {
+  .quantitative-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin: 10px 0;
+  }
+
+  .quantitative-card {
+    padding-left: 12px;
+  }
+
+  .quantitative-score {
+    font-size: 28px;
+  }
+
+  .quantitative-card h4 {
+    font-size: 11px;
+    break-after: avoid;
+  }
+
+  .quantitative-card p {
+    font-size: 10px;
+    margin: 5px 0 12px;
+  }
+
+  .quantitative-card li {
+    font-size: 10px;
+    padding: 6px 0;
+    break-inside: avoid;
+  }
+}
+
+.quantitative-card p:last-child {
+  margin-bottom: 0;
+}
+
+.quantitative-card strong:not(.quantitative-score) {
+  font-weight: 550;
+}
+/* ===== Reporte institucional UTO ===== */
+
+.report-institutional-header,
+.report-letterhead,
+.report-signatures {
+  display: none;
+}
+
+@media print {
+
+  @page {
+    size: A4 portrait;
+    margin: 14mm 16mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  /* Encabezado institucional */
+
+  .work-report .report-institutional-header {
+    display: block !important;
+    position: static !important;
+    text-align: center;
+    padding: 0 0 10px;
+    margin: 0 0 14px;
+    border-bottom: 1px solid var(--brand);
+    break-inside: avoid;
+  }
+
+  .work-report .report-header-image {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: 28mm !important;
+    object-fit: contain;
+    margin: 0 auto 12px;
+  }
+
+  .report-institutional-header h2 {
+    font-size: 16px;
+    font-weight: 550;
+    color: var(--brand);
+    margin: 6px 0;
+  }
+
+  .report-institutional-header p {
+    font-size: 11px;
+    margin: 0;
+  }
+
+  /* Marca de agua */
+
+  .work-report {
+    position: relative;
+    border: 0;
+    padding: 0;
+    margin: 0;
+
+    background-image:
+      url("/brand/uto-marca-agua.png") !important;
+
+    background-repeat: no-repeat !important;
+    background-position: center 40mm !important;
+    background-size: 90% auto !important;
+
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  /* Firmas institucionales */
+
+  .work-report .report-signatures {
+    display: block !important;
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+    margin-top: 20px;
+    break-inside: avoid;
+  }
+
+  .report-signatures-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 30px;
+    margin: 45px 15px 10px;
+  }
+
+  .report-signature {
+    text-align: center;
+  }
+
+  .report-signature-line {
+    display: block;
+    border-top: 1px solid #333;
+    margin-bottom: 8px;
+  }
+
+  .report-signature strong,
+  .report-signature span {
+    display: block !important;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .report-signature span {
+    font-size: 10px;
+    color: var(--muted);
+  }
+}
+
+/* ===== Ajustes finales de impresión del reporte UTO ===== */
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 16mm;
+  }
+
+  .work-report {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0 5mm !important;
+    color: #222;
+    overflow: visible;
+  }
+
+  .work-report .report-header-image {
+    max-height: 25mm !important;
+    margin-bottom: 8px;
+  }
+
+  .work-report .report-institutional-header {
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+  }
+
+  .work-report .work-bars {
+    gap: 8px;
+    margin: 10px 0;
+  }
+
+  .work-report .work-bar > div:first-child {
+    font-size: 11px;
+    gap: 10px;
+    margin-bottom: 4px;
+  }
+
+  .work-report .work-section {
+    padding: 12px 0;
+  }
+
+  .work-report .question-chart-grid {
+    column-gap: 20px;
+    row-gap: 10px;
+  }
+
+  .work-report .question-chart-grid .work-bar {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .work-report h3,
+  .work-report h4 {
+    break-after: avoid;
+  }
+
+  .work-report .report-signatures {
+    margin-top: 16px;
+    break-inside: avoid;
+  }
+}
+/* ===== Marca de agua institucional UTO ===== */
+
+.report-watermark {
+  display: none;
+}
+
+@media print {
+  .report-watermark {
+    display: block !important;
+    position: fixed !important;
+
+    top: 50%;
+    left: 50%;
+
+    transform: translate(-50%, -50%);
+
+    width: 155mm !important;
+    height: 210mm !important;
+
+    max-width: none !important;
+    max-height: none !important;
+
+    object-fit: contain;
+    z-index: 0 !important;
+    pointer-events: none;
+
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .work-report {
+    position: relative;
+    z-index: 1 !important;
+    isolation: auto !important;
+    background: transparent !important;
+    background-image: none !important;
+  }
+}
+
+
+/* ===== Nivel de desempeño docente ===== */
+
+.performance-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.performance-indicator {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--performance-color);
+}
+
+@media print {
+  .performance-level {
+    font-size: 11px;
+    break-inside: avoid;
+  }
+
+  .performance-indicator {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

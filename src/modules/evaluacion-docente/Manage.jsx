@@ -1,4 +1,5 @@
 import QuestionnaireEditor from "./QuestionnaireEditor";
+import PerformanceRanges from "./PerformanceRanges";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, date } from "../../shared/api";
@@ -25,6 +26,7 @@ export function Periods() {
     questionnaires = useAsync(() => api(`${BASE}/cuestionarios`), []);
   const [dialog, setDialog] = useState(null),
     mutation = useMutation();
+    const [rangePeriod, setRangePeriod] = useState(null);
   async function submit(e) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -113,9 +115,30 @@ export function Periods() {
                     <dt>Mínimo para mostrar resultados</dt>
                     <dd>{p.minimum_responses} participantes por docente</dd>
                   </div>
+                  <div>
+                    <dt>Rangos de desempeño</dt>
+                    <dd>
+                      {p.has_performance_ranges
+                        ? "Configurados"
+                        : "Pendientes de configurar"}
+                    </dd>
+                  </div>
                 </dl>
               </div>
-              <div className="work-actions">
+             <div className="work-actions">
+
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => setRangePeriod(p)}
+                >
+                  {p.status === "borrador"
+                    ? "Configurar rangos"
+                    : p.has_performance_ranges
+                      ? "Consultar rangos"
+                      : "Configurar rangos por única vez"}
+                </button>
+
                 {p.status === "borrador" && (
                   <Link
                     className="button button-secondary"
@@ -166,6 +189,17 @@ export function Periods() {
           ))}
         </div>
       </LoadState>
+      {rangePeriod && (
+  <PerformanceRanges
+    key={rangePeriod.id}
+    period={rangePeriod}
+    onClose={() => setRangePeriod(null)}
+    onSaved={async () => {
+      await state.refresh();
+      setRangePeriod(null);
+    }}
+  />
+)}
       {dialog && (
         <Modal
           title={

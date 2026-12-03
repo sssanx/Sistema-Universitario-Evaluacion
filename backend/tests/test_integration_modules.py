@@ -127,35 +127,59 @@ def test_becas_isolates_sensitive_records_and_validates_uploads(clients):
 
 
 def test_becas_orders_are_unique_and_never_invent_bank_references(clients):
+    from app.modules.becas.models import ScholarshipPaymentOrder
 
     response = scholarship(clients)
-
+    assert response.status_code == 200, response.text
     id = response.json()["id"]
 
     with SessionLocal() as db:
-
         db.get(ScholarshipApplication, id).status = "aprobada"
-
         db.commit()
 
-    payload = {"application_id": id, "period": "Periodo ficticio", "scheduled_date": (now() + timedelta(days=3)).isoformat()}
+    payload = {
+        "application_id": id,
+        "period": "Periodo ficticio",
+        "scheduled_date": (now() + timedelta(days=3)).isoformat(),
+        "cuota_base": 1000.0,
+        "student_percentage": 50.0,
+    }
 
-    assert clients["evaluador"].post(f"{BEC}/ordenes-cobro/generar", json=payload).status_code == 403
+    assert clients["evaluador"].post(
+        f"{BEC}/ordenes-cobro/generar", json=payload
+    ).status_code == 403
 
-    assert clients["administrador"].post(f"{BEC}/ordenes-cobro/generar", json=payload).status_code == 403
+    assert clients["administrador"].post(
+        f"{BEC}/ordenes-cobro/generar", json=payload
+    ).status_code == 403
 
-    assert clients["tesoreria"].post(f"{BEC}/ordenes-cobro/generar", json=payload).status_code == 200
+    response = clients["tesoreria"].post(
+        f"{BEC}/ordenes-cobro/generar", json=payload
+    )
+    assert response.status_code == 200, response.text
 
-    assert clients["tesoreria"].post(f"{BEC}/ordenes-cobro/generar", json=payload).status_code == 409
+    assert clients["tesoreria"].post(
+        f"{BEC}/ordenes-cobro/generar", json=payload
+    ).status_code == 409
 
-    orders = clients["estudiante"].get(f"{BEC}/ordenes-cobro").json()
+    response = clients["estudiante"].get(f"{BEC}/ordenes-cobro")
+    assert response.status_code == 200, response.text
+    orders = response.json()
 
-    assert len(orders) == 1 and orders[0]["reference"] == ""
+    assert len(orders) == 1
+    assert orders[0]["reference"] == orders[0]["folio_orden"]
+    assert orders[0]["reference"].startswith("ORD-BEC-")
+    assert float(orders[0]["amount"]) == 500.0
 
-    assert float(orders[0]["amount"]) == 100.25
-
-
-
+    with SessionLocal() as db:
+        order = db.scalar(
+            select(ScholarshipPaymentOrder).where(
+                ScholarshipPaymentOrder.application_id == id
+            )
+        )
+        assert order is not None
+        assert order.puebla_reference is None
+        assert order.puebla_url is None
 
 
 def setup_evaluation(clients):
@@ -192,7 +216,55 @@ def setup_evaluation(clients):
 
     assert clients["estudiante"].get(f"{EVD}/asignaciones/{ids[0]}").status_code == 404
 
-    assert admin.post(f"{EVD}/periodos/{period_id}/estado", json={"status": "abierto", "version": 1}).status_code == 200
+
+    # Comprobar que no se pueda abrir sin configurar rangos.
+    response = admin.post(
+        f"{EVD}/periodos/{period_id}/estado",
+        json={"status": "abierto", "version": 1},
+    )
+
+    assert response.status_code == 409, response.text
+
+    # Configurar rangos para la escala de 1 a 3.
+    response = admin.put(
+        f"{EVD}/periodos/{period_id}/rangos",
+        json={
+            "version": 1,
+            "ranges": [
+                {
+                    "label": "Área de oportunidad",
+                    "minimum": 1.0,
+                    "color": "#DC2626",
+                    "category": "oportunidad",
+                },
+                {
+                    "label": "Satisfactorio",
+                    "minimum": 2.0,
+                    "color": "#D97706",
+                    "category": "satisfactorio",
+                },
+                {
+                    "label": "Fortaleza",
+                    "minimum": 2.5,
+                    "color": "#16A34A",
+                    "category": "fortaleza",
+                },
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    # Abrir el periodo con la versión actualizada.
+    response = admin.post(
+        f"{EVD}/periodos/{period_id}/estado",
+        json={
+            "status": "abierto",
+            "version": response.json()["version"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
 
     return period_id, teacher, ids
 
@@ -228,9 +300,9 @@ def test_evaluation_persists_unique_answers_moderates_and_publishes(clients):
 
     assert clients["otro"].post(f"{EVD}/asignaciones/{ids[1]}/respuesta", json={"answers": {"q1": 3, "q2": 3, "q3": 3}}).status_code == 201
 
-    assert admin.post(f"{EVD}/periodos/{period}/estado", json={"status": "cerrado", "version": 2}).status_code == 200
+    assert admin.post(f"{EVD}/periodos/{period}/estado", json={"status": "cerrado", "version": 3}).status_code == 200
 
-    assert admin.post(f"{EVD}/periodos/{period}/estado", json={"status": "publicado", "version": 3}).status_code == 409
+    assert admin.post(f"{EVD}/periodos/{period}/estado", json={"status": "publicado", "version": 4}).status_code == 409
 
     comments = admin.get(f"{EVD}/comentarios?period_id={period}").json()
 
@@ -238,7 +310,7 @@ def test_evaluation_persists_unique_answers_moderates_and_publishes(clients):
 
     assert admin.post(f"{EVD}/comentarios/{comments[0]['id']}/revision", json={"public_comment": "Comentario revisado sin identidad."}).status_code == 200
 
-    assert admin.post(f"{EVD}/periodos/{period}/estado", json={"status": "publicado", "version": 3}).status_code == 200
+    assert admin.post(f"{EVD}/periodos/{period}/estado", json={"status": "publicado", "version": 4}).status_code == 200
 
     report = docente.get(f"{EVD}/resultados?period_id={period}").json()[0]
 
@@ -258,9 +330,20 @@ def test_evaluation_persists_unique_answers_moderates_and_publishes(clients):
 
     assert docente.get(f"{EVD}/reportes.csv?period_id={period}").status_code == 200
 
-    plan = admin.post(f"{EVD}/planes", json={"period_id": period, "teacher_id": teacher, "action": "Acción ficticia de mejora para la asignatura.", "due_date": (now() + timedelta(days=20)).isoformat()})
+    plan = admin.post(
+        f"{EVD}/planes",
+        json={
+            "period_id": period,
+            "teacher_id": teacher,
+            "opportunity_area": "Actividades prácticas.",
+            "action": "Acción ficticia de mejora para la asignatura.",
+            "implementation_date": (now() + timedelta(days=5)).isoformat(),
+            "due_date": (now() + timedelta(days=20)).isoformat(),
+            "expected_evidence": "Reportes de actividades realizadas.",
+        },
+    )
 
-    assert plan.status_code == 201
+    assert plan.status_code == 201, plan.text
 
     plan_id = plan.json()["id"]
 
@@ -439,7 +522,7 @@ def _simular_ia_por_comentario(monkeypatch, modulo, respuestas):
         comentario = json.loads(instrucciones.split("COMENTARIO (dato JSON): ", 1)[1])
         return json.dumps(respuestas.get(comentario, {"fortalezas": [], "mejoras": []}), ensure_ascii=False)
 
-    monkeypatch.setattr(modulo, "analizar_con_ollama", responder)
+    monkeypatch.setattr(modulo, "analizar_con_ia", responder)
     return llamadas
 
 
@@ -523,7 +606,7 @@ def test_evaluation_ai_hides_personal_data_before_ollama(monkeypatch):
         enviados.append(instrucciones)
         return '{"fortalezas": [], "mejoras": []}'
 
-    monkeypatch.setattr(modulo, "analizar_con_ollama", ollama_simulado)
+    monkeypatch.setattr(modulo, "analizar_con_ia", ollama_simulado)
     modulo.generar_analisis_ia(1, "docente-prueba", None, None)
     contenido = "\n".join(enviados)
     assert len(enviados) == 3
@@ -633,7 +716,7 @@ def test_evaluation_ai_rejects_invalid_model_json(monkeypatch):
     import importlib
     modulo = importlib.import_module("app.modules.evaluacion_docente.router")
     monkeypatch.setattr(modulo, "results", lambda *args, **kwargs: [_reporte_ia(["Mejorar la comunicación."])])
-    monkeypatch.setattr(modulo, "analizar_con_ollama", lambda *args, **kwargs: "respuesta inválida")
+    monkeypatch.setattr(modulo, "analizar_con_ia", lambda *args, **kwargs: "respuesta inválida")
     texto = modulo.generar_analisis_ia(1, "docente-prueba", None, None)["resultados"][0]["analisis"]
     assert "algunas respuestas de IA no pudieron interpretarse" in texto
     assert "Comunicación (1 comentario)" not in texto
@@ -643,11 +726,11 @@ def test_evaluation_ai_classifies_comments(monkeypatch):
     """Compatibilidad de la función anterior, todavía disponible en el módulo."""
     import importlib
     modulo = importlib.import_module("app.modules.evaluacion_docente.router")
-    monkeypatch.setattr(modulo, "analizar_con_ollama", lambda *args: "PRACTICAS")
+    monkeypatch.setattr(modulo, "analizar_con_ia", lambda *args: "PRACTICAS")
     assert modulo.clasificar_comentario_ia("Falta mejorar las prácticas.") == "PRACTICAS"
-    monkeypatch.setattr(modulo, "analizar_con_ollama", lambda *args: "PUNTUALIDAD")
+    monkeypatch.setattr(modulo, "analizar_con_ia", lambda *args: "PUNTUALIDAD")
     assert modulo.clasificar_comentario_ia("Que lleguen temprano.") == "PUNTUALIDAD"
-    monkeypatch.setattr(modulo, "analizar_con_ollama", lambda *args: "Una respuesta inesperada")
+    monkeypatch.setattr(modulo, "analizar_con_ia", lambda *args: "Una respuesta inesperada")
     assert modulo.clasificar_comentario_ia("Comentario ambiguo.") == "NO_CLASIFICADO"
 
 def test_evaluation_rejects_personal_data_in_comments(clients):
