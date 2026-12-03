@@ -24,6 +24,12 @@ NIVELES_ESTUDIO = [
 
 CUATRIMESTRES_DEFAULT = ["3°", "5°", "6°", "9°"]
 
+CUATRIMESTRES_PERIODO = [
+    "enero - abril",
+    "mayo - agosto",
+    "septiembre - diciembre",
+]
+
 SISTEMAS_ESTUDIO = [
     {"id": "presencial", "name": "Presencial"},
     {"id": "mixto", "name": "Mixto (Híbrido)"},
@@ -46,15 +52,8 @@ ESTADOS = {
 
 DOCUMENTOS = [
     {
-        "id": "no_adeudo",
-        "name": "Constancia de No Adeudo emitida por Tesorería",
-        "required": True,
-        "formats": ["application/pdf"],
-        "max_size_mb": 1,
-    },
-    {
         "id": "kardex",
-        "name": "Kárdex o constancia de calificaciones",
+        "name": "Kárdex o constancia de calificaciones (opcional)",
         "required": False,
         "formats": ["application/pdf"],
         "max_size_mb": 10,

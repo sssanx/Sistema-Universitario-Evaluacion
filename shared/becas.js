@@ -24,6 +24,14 @@ export const NIVELES_ESTUDIO = [
 
 export const CUATRIMESTRES_DEFAULT = ["3°", "5°", "6°", "9°"];
 
+export const CUATRIMESTRES_PERIODO = [
+  "enero - abril",
+  "mayo - agosto",
+  "septiembre - diciembre",
+];
+
+export const ANIOS_PERIODO = [2025, 2026, 2027, 2028, 2029, 2030];
+
 export const SISTEMAS_ESTUDIO = [
   { id: "presencial", name: "Presencial" },
   { id: "mixto", name: "Mixto (Híbrido)" },
@@ -58,15 +66,8 @@ export const VALIDATION_ESTADOS = {
 
 export const DOCUMENTOS_BECA = [
   {
-    id: "no_adeudo",
-    name: "Constancia de No Adeudo emitida por Tesorería",
-    required: true,
-    formats: ["application/pdf"],
-    max_size_mb: 1,
-  },
-  {
     id: "kardex",
-    name: "Kárdex o constancia de calificaciones",
+    name: "Kárdex o constancia de calificaciones (opcional)",
     required: false,
     formats: ["application/pdf"],
     max_size_mb: 10,

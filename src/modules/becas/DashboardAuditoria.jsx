@@ -8,6 +8,7 @@ import {
   TrendingUp,
   Activity,
   History,
+  Printer,
 } from "lucide-react";
 import { api, date } from "../../shared/api";
 import { useAuth } from "../../app/Auth";
@@ -24,31 +25,46 @@ export default function DashboardAuditoria() {
   );
 
   const { data: auditLogs, loading: loadingAudit, error: auditError } = useAsync(
-    () => (["administrador", "auditor", "escolares"].includes(user.role) ? api("/becas/auditoria") : Promise.resolve([])),
+    () => (["administrador", "auditor", "escolares", "evaluador"].includes(user.role) ? api("/becas/auditoria") : Promise.resolve([])),
     []
   );
 
   const { data: padron, loading: loadingPadron, error: padronError } = useAsync(
-    () => (["administrador", "escolares"].includes(user.role) ? api("/becas/padron-beneficiarios") : Promise.resolve(null)),
+    () => (["administrador", "escolares", "evaluador"].includes(user.role) ? api("/becas/padron-beneficiarios") : Promise.resolve(null)),
     []
   );
 
   function handleExportPadron() {
     if (!padron || padron.length === 0) return;
-    const headers = ["Folio", "Estudiante", "Correo", "Carrera", "Cuatrimestre", "Promedio", "Convocatoria", "Modalidad", "Monto", "Estado", "Banco", "CLABE"];
+    const headers = [
+      "Folio",
+      "Estudiante",
+      "Correo",
+      "Carrera",
+      "Cuatrimestre",
+      "Periodo",
+      "Promedio",
+      "Convocatoria",
+      "Modalidad",
+      "% Condonacion",
+      "% A Pagar",
+      "Monto Asignado a Pagar",
+      "Estado",
+    ];
     const rows = padron.map((b) => [
       b.folio,
       b.student_name,
       b.student_email,
       b.major,
       b.academic_term,
+      b.periodo_actual || "",
       b.gpa,
       b.call_title,
       b.modalidad,
-      b.amount,
+      b.discount_percentage != null ? `${b.discount_percentage}%` : "",
+      b.student_percentage != null ? `${b.student_percentage}%` : "",
+      b.assigned_amount != null ? b.assigned_amount : b.amount,
       b.status,
-      b.bank_name,
-      b.clabe_masked,
     ]);
     const csvCell = (value) => {
       const raw = String(value ?? "");
@@ -206,7 +222,14 @@ export default function DashboardAuditoria() {
             onClick={handleCsvExport}
             disabled={downloadingCsv}
           >
-            <Download size={16} /> {downloadingCsv ? "Preparando CSV…" : "Descargar CSV"}
+            <Download size={16} /> {downloadingCsv ? "Preparando CSV…" : "Descargar desglose de postulados (CSV)"}
+          </button>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => window.print()}
+          >
+            <Printer size={16} /> Imprimir gráficas y resumen para Comité
           </button>
         </div>
       </section>
@@ -258,7 +281,7 @@ export default function DashboardAuditoria() {
       </section>
 
       {/* Relación nominal reservada al personal revisor */}
-      {["administrador", "escolares"].includes(user.role) && <section
+      {["administrador", "escolares", "evaluador"].includes(user.role) && <section
         style={{
           background: "var(--surface)",
           border: "1px solid var(--line)",
@@ -271,10 +294,10 @@ export default function DashboardAuditoria() {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--brand)" }}>
               <UserCheck size={20} />
-              <h3 style={{ margin: 0, fontSize: "1.125rem" }}>Relación interna de beneficiarios</h3>
+              <h3 style={{ margin: 0, fontSize: "1.125rem" }}>Relación interna de beneficiarios para Tesorería</h3>
             </div>
             <p style={{ margin: "4px 0 0 0", fontSize: "0.875rem", color: "var(--muted)" }}>
-              Solicitudes con dictamen favorable, disponibles para el personal revisor autorizado.
+              Lista de estudiantes aceptados con su porcentaje a cubrir y monto final asignado para compartir con Tesorería.
             </p>
           </div>
           <button
@@ -284,7 +307,7 @@ export default function DashboardAuditoria() {
             onClick={handleExportPadron}
             disabled={!padron || padron.length === 0}
           >
-            <Download size={14} /> Descargar relación (CSV)
+            <Download size={14} /> Descargar lista para Tesorería (CSV)
           </button>
         </div>
 
@@ -301,8 +324,8 @@ export default function DashboardAuditoria() {
                   <th style={{ padding: "10px 12px" }}>Carrera</th>
                   <th style={{ padding: "10px 12px" }}>Promedio</th>
                   <th style={{ padding: "10px 12px" }}>Convocatoria</th>
-                  <th style={{ padding: "10px 12px" }}>Monto</th>
-                  <th style={{ padding: "10px 12px" }}>Datos Bancarios</th>
+                  <th style={{ padding: "10px 12px" }}>% Beca / % A Pagar</th>
+                  <th style={{ padding: "10px 12px" }}>Monto asignado</th>
                   <th style={{ padding: "10px 12px" }}>Estado</th>
                 </tr>
               </thead>
@@ -324,15 +347,18 @@ export default function DashboardAuditoria() {
                       <td style={{ padding: "10px 12px", fontSize: "0.8125rem" }}>{b.major} ({b.academic_term})</td>
                       <td style={{ padding: "10px 12px", fontWeight: "700" }}>{b.gpa.toFixed(1)}</td>
                       <td style={{ padding: "10px 12px", fontSize: "0.8125rem" }}>{b.call_title}</td>
-                      <td style={{ padding: "10px 12px", fontWeight: "700", color: "var(--brand)" }}>
-                        ${b.amount.toLocaleString("es-MX")}
-                      </td>
                       <td style={{ padding: "10px 12px", fontSize: "0.8125rem" }}>
-                        {b.has_bank_clabe ? (
-                          <span><strong>{b.bank_name}</strong> ({b.clabe_masked})</span>
+                        {b.discount_percentage != null ? (
+                          <span>
+                            <strong style={{ color: "var(--green)" }}>{b.discount_percentage}% Beca</strong>
+                            <small style={{ display: "block", color: "var(--muted)" }}>Cubre: {b.student_percentage}%</small>
+                          </span>
                         ) : (
-                          <span style={{ color: "var(--error)" }}>Pendiente de CLABE</span>
+                          <span style={{ color: "var(--muted)" }}>Por asignar</span>
                         )}
+                      </td>
+                      <td style={{ padding: "10px 12px", fontWeight: "700", color: "var(--brand)" }}>
+                        ${Number(b.assigned_amount != null ? b.assigned_amount : b.amount || 0).toLocaleString("es-MX")} MXN
                       </td>
                       <td style={{ padding: "10px 12px" }}>
                         <span className="badge badge-validado">{b.status}</span>

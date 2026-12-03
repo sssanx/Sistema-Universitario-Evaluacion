@@ -280,3 +280,203 @@ def test_becas_full_flow(clients):
     res_stats_final = admin.get("/api/v1/becas/estadisticas")
     assert res_stats_final.status_code == 200
     assert res_stats_final.json()["completion_progress_percent"] == 100
+
+
+def test_uto_client_rules_emails_and_doc_lock(clients):
+    from app.core.database import DATA_DIR
+
+    student = clients["estudiante"]
+    otro = clients["otro"]
+    escolares = clients["escolares"]
+    tesoreria = clients["tesoreria"]
+
+    assert all(d["id"] != "no_adeudo" for d in DOCUMENTOS)
+
+    # 1. Responsable de Becas (escolares/evaluador) crea convocatorias sin monto ni cupo
+    res_c1 = escolares.post(
+        "/api/v1/becas/convocatorias",
+        json={
+            "title": "Beca Académica Periodo Test",
+            "modalidad": "academica",
+            "description": "Convocatoria académica sin captura de monto o cupo.",
+            "min_gpa": 9.7,
+            "periodo_actual": "enero - abril 2027",
+            "periodo_anterior": "septiembre - diciembre 2026",
+            "fecha_reinscripcion": "lunes 11 de enero de 2027",
+            "start_date": (now() - timedelta(days=1)).isoformat(),
+            "end_date": (now() + timedelta(days=15)).isoformat(),
+        },
+    )
+    assert res_c1.status_code == 200
+    call1_id = res_c1.json()["id"]
+
+    res_c2 = escolares.post(
+        "/api/v1/becas/convocatorias",
+        json={
+            "title": "Beca Escasos Recursos Periodo Test",
+            "modalidad": "escasos_recursos",
+            "description": "Segunda modalidad en el mismo cuatrimestre.",
+            "min_gpa": 8.5,
+            "periodo_actual": "enero - abril 2027",
+            "periodo_anterior": "septiembre - diciembre 2026",
+            "fecha_reinscripcion": "lunes 11 de enero de 2027",
+            "start_date": (now() - timedelta(days=1)).isoformat(),
+            "end_date": (now() + timedelta(days=15)).isoformat(),
+        },
+    )
+    assert res_c2.status_code == 200
+    call2_id = res_c2.json()["id"]
+
+    # 2. Estudiante se postula a Beca Académica sin subir kárdex ni no adeudo
+    r_app1 = student.post(
+        "/api/v1/becas/solicitudes",
+        json={
+            "call_id": call1_id,
+            "gpa": 9.8,
+            "academic_term": "3°",
+            "major": "Desarrollo de Software Multiplataforma",
+        },
+    )
+    assert r_app1.status_code == 200
+    app1_id = r_app1.json()["id"]
+
+    # 3. No puede postularse a otra beca en el mismo periodo (ni aunque sea otra modalidad)
+    r_app_dup_period = student.post(
+        "/api/v1/becas/solicitudes",
+        json={
+            "call_id": call2_id,
+            "gpa": 9.8,
+            "academic_term": "3°",
+            "major": "Desarrollo de Software Multiplataforma",
+        },
+    )
+    assert r_app_dup_period.status_code == 400
+
+    # 4. Otro estudiante en Escasos Recursos sube Anexo 1; no puede editarlo si todo está bien
+    r_app2 = otro.post(
+        "/api/v1/becas/solicitudes",
+        json={
+            "call_id": call2_id,
+            "gpa": 8.9,
+            "academic_term": "5°",
+            "major": "Enfermería",
+        },
+    )
+    assert r_app2.status_code == 200
+    app2_id = r_app2.json()["id"]
+
+    up1 = otro.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/documentos",
+        data={"kind": "anexo1_protesta"},
+        files={"file": ("anexo1.pdf", b"%PDF-1.4 contenido inicial", "application/pdf")},
+    )
+    assert up1.status_code == 200
+
+    # Intentar reemplazar sin observación negativa autorizada -> 403
+    up_blocked = otro.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/documentos",
+        data={"kind": "anexo1_protesta"},
+        files={"file": ("anexo1_v2.pdf", b"%PDF-1.4 intento sin permiso", "application/pdf")},
+    )
+    assert up_blocked.status_code == 403
+
+    # Becas observa negativamente el documento y autoriza edición
+    det2 = escolares.get(f"/api/v1/becas/solicitudes/{app2_id}").json()
+    doc_id = det2["documents"][0]["id"]
+    rev_rej = escolares.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/documentos/{doc_id}/revision",
+        json={
+            "status": "rechazado",
+            "note": "Archivo ilegible en la firma.",
+            "allow_doc_edit": True,
+            "version": det2["version"],
+        },
+    )
+    assert rev_rej.status_code == 200
+
+    # Ahora sí puede reemplazarlo
+    up_ok = otro.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/documentos",
+        data={"kind": "anexo1_protesta"},
+        files={"file": ("anexo1_corregido.pdf", b"%PDF-1.4 legible", "application/pdf")},
+    )
+    assert up_ok.status_code == 200
+
+    # Tras reemplazarlo, vuelve a bloquearse hasta nueva autorización
+    up_locked_again = otro.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/documentos",
+        data={"kind": "anexo1_protesta"},
+        files={"file": ("anexo1_v3.pdf", b"%PDF-1.4 tercer intento", "application/pdf")},
+    )
+    assert up_locked_again.status_code == 403
+
+    # 5. Becas aprueba solicitud 1 con 100% condonación (exención) y monto 0
+    det1 = escolares.get(f"/api/v1/becas/solicitudes/{app1_id}").json()
+    d1 = escolares.post(
+        f"/api/v1/becas/solicitudes/{app1_id}/dictamen",
+        json={
+            "decision": "aprobada",
+            "committee_notes": "Exención total por promedio sobresaliente.",
+            "student_percentage": 0,
+            "assigned_amount": 0,
+            "verified_kardex": True,
+            "version": det1["version"],
+        },
+    )
+    assert d1.status_code == 200
+
+    # Aprobar solicitud 2 (75% beca, cubre 25%, monto asignado 462.50)
+    det2b = escolares.get(f"/api/v1/becas/solicitudes/{app2_id}").json()
+    escolares.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/documentos/{doc_id}/revision",
+        json={"status": "validado", "version": det2b["version"]},
+    )
+    det2c = escolares.get(f"/api/v1/becas/solicitudes/{app2_id}").json()
+    d2 = escolares.post(
+        f"/api/v1/becas/solicitudes/{app2_id}/dictamen",
+        json={
+            "decision": "aprobada",
+            "committee_notes": "Aprobada en sesión presencial.",
+            "student_percentage": 25,
+            "assigned_amount": 462.5,
+            "version": det2c["version"],
+        },
+    )
+    assert d2.status_code == 200
+
+    # Publicar resultados envía correos predeterminados (outbox)
+    pub = escolares.post(f"/api/v1/becas/convocatorias/{call1_id}/publicar-resultados")
+    assert pub.status_code == 200
+    assert pub.json()["emails_queued"] >= 1
+    outbox_files = list((DATA_DIR / "outbox").glob("becas-*.txt"))
+    assert any("EXENTO" in f.read_text(encoding="utf-8") for f in outbox_files)
+
+    # 6. Tesorería ve monto asignado, emite orden, adjunta PDF y envía con copia a Becas
+    cands = tesoreria.get("/api/v1/becas/ordenes-cobro/elegibles").json()
+    c2 = next(c for c in cands if c["id"] == app2_id)
+    assert c2["assigned_amount"] == 462.5
+
+    ord_res = tesoreria.post(
+        "/api/v1/becas/ordenes-cobro/generar",
+        json={
+            "application_id": app2_id,
+            "period": "enero - abril 2027",
+            "scheduled_date": "2027-01-12T12:00:00Z",
+            "cuota_base": 1850.0,
+            "student_percentage": 25.0,
+            "external_folio": "PUE-EXT-991",
+        },
+    )
+    assert ord_res.status_code == 200
+    order_id = ord_res.json()["id"]
+
+    pdf_up = tesoreria.post(
+        f"/api/v1/becas/ordenes-cobro/{order_id}/archivo",
+        files={"file": ("orden_puebla.pdf", b"%PDF-1.4 orden de cobro oficial", "application/pdf")},
+    )
+    assert pdf_up.status_code == 200
+
+    # Becas (escolares) puede consultar el PDF de la orden como copia
+    assert escolares.get(f"/api/v1/becas/ordenes-cobro/{order_id}/archivo").status_code == 200
+    assert otro.get(f"/api/v1/becas/ordenes-cobro/{order_id}/archivo").status_code == 200
+    assert student.get(f"/api/v1/becas/ordenes-cobro/{order_id}/archivo").status_code == 403

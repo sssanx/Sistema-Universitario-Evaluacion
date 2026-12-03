@@ -46,9 +46,7 @@ export default function FormularioSolicitudUTO({ call, user, onSuccess, onCancel
   const isAlimenticia = call.modalidad === "alimenticia";
   const [studySystem, setStudySystem] = useState("presencial");
 
-  // Documentos base y específicos (Archivos File)
-  const [fileNoAdeudo, setFileNoAdeudo] = useState(null);
-  const [fileKardex, setFileKardex] = useState(null);
+  // Documentos específicos por modalidad (Archivos File)
   const [fileConstanciaCoord, setFileConstanciaCoord] = useState(null);
   const [fileAnexo1, setFileAnexo1] = useState(null);
   const [fileIngresos, setFileIngresos] = useState(null);
@@ -152,14 +150,6 @@ export default function FormularioSolicitudUTO({ call, user, onSuccess, onCancel
 
     if (call.modalidad === "escasos_recursos" && numericGpa < 8.50) {
       return "La Beca de Escasos Recursos Económicos requiere un promedio mínimo de 8.50.";
-    }
-
-    if (!fileNoAdeudo) {
-      return "Es obligatorio adjuntar la Constancia de No Adeudo de Tesorería en formato PDF (máximo 1 MB).";
-    }
-
-    if (call.modalidad === "academica" && !fileKardex) {
-      return "Es obligatorio adjuntar tu Kárdex oficial de calificaciones.";
     }
 
     if (studySystem === "mixto" && !fileConstanciaCoord) {
@@ -306,10 +296,8 @@ export default function FormularioSolicitudUTO({ call, user, onSuccess, onCancel
 
       const appId = resApp.id;
 
-      // 3. Cargar archivos adjuntos obligatorios y condicionales
+      // 3. Cargar archivos adjuntos condicionales por modalidad
       const uploadMap = [
-        { file: fileNoAdeudo, kind: "no_adeudo" },
-        { file: fileKardex, kind: "kardex" },
         { file: fileConstanciaCoord, kind: "constancia_laboral_coordinador" },
         { file: fileAnexo1, kind: "anexo1_protesta" },
         { file: fileIngresos, kind: "comprobante_ingresos" },
@@ -452,28 +440,6 @@ export default function FormularioSolicitudUTO({ call, user, onSuccess, onCancel
               </select>
             </div>
           </div>
-
-          {/* Documento Base Obligatorio: No Adeudo */}
-          <div style={{ marginTop: "16px", padding: "12px", background: "var(--canvas)", border: "1px dashed var(--line)", borderRadius: "var(--radius)" }}>
-            <label style={{ display: "block", fontWeight: "700", marginBottom: "4px", fontSize: "0.875rem" }}>
-              Constancia de No Adeudo de Tesorería (Obligatorio en todas las modalidades) *
-            </label>
-            <p style={{ margin: "0 0 8px 0", fontSize: "0.75rem", color: "var(--muted)" }}>
-              Emitida por el área de Tesorería de la Universidad. Formato <strong>PDF únicamente (máximo 1 MB)</strong>.
-            </p>
-            <input
-              type="file"
-              accept=".pdf"
-              required
-              onChange={(e) => setFileNoAdeudo(e.target.files[0])}
-              style={{ fontSize: "0.8125rem" }}
-            />
-            {fileNoAdeudo && (
-              <span style={{ marginLeft: "8px", color: "var(--green)", fontSize: "0.75rem", fontWeight: "600" }}>
-                ✓ {fileNoAdeudo.name} ({(fileNoAdeudo.size / 1024).toFixed(0)} KB)
-              </span>
-            )}
-          </div>
         </section>
 
         {/* ============================================================ */}
@@ -544,14 +510,12 @@ export default function FormularioSolicitudUTO({ call, user, onSuccess, onCancel
           {/* DOCUMENTACIÓN ESPECÍFICA POR MODALIDAD */}
           {call.modalidad === "academica" && (
             <div style={{ background: "var(--canvas)", padding: "14px", borderRadius: "var(--radius)", border: "1px solid var(--line)" }}>
-              <label style={{ display: "block", fontWeight: "700", marginBottom: "4px" }}>
-                Kárdex oficial o constancia de calificaciones (Promedio ≥ 9.70) *
-              </label>
-              <p style={{ margin: "0 0 8px 0", fontSize: "0.75rem", color: "var(--muted)" }}>
-                Formato PDF oficial expedido por Servicios Escolares (máx. 10 MB).
+              <strong style={{ display: "block", marginBottom: "4px", fontSize: "0.875rem", color: "var(--brand)" }}>
+                Verificación académica interna (Promedio ≥ 9.70)
+              </strong>
+              <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--muted)" }}>
+                No es necesario adjuntar kárdex ni constancia de no adeudo; la responsable de Becas verificará tu promedio directamente en el sistema escolar.
               </p>
-              <input type="file" accept=".pdf" required onChange={(e) => setFileKardex(e.target.files[0])} style={{ fontSize: "0.8125rem" }} />
-              {fileKardex && <span style={{ marginLeft: "8px", color: "var(--green)", fontSize: "0.75rem", fontWeight: "600" }}>✓ {fileKardex.name}</span>}
             </div>
           )}
 

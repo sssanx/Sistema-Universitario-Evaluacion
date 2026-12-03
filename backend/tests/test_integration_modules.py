@@ -126,6 +126,42 @@ def test_becas_isolates_sensitive_records_and_validates_uploads(clients):
 
 
 
+def test_becas_annex_documents_and_bank_data_keep_case_permissions(clients):
+    response = scholarship(clients)
+    assert response.status_code == 200, response.text
+    app_id = response.json()["id"]
+    student = clients["estudiante"]
+
+    upload = student.post(
+        f"{BEC}/solicitudes/{app_id}/documentos",
+        data={"kind": "kardex"},
+        files={"file": ("ejemplo.pdf", b"%PDF-1.4\nEjemplo ficticio", "application/pdf")},
+    )
+    assert upload.status_code == 200, upload.text
+    detail = student.get(f"{BEC}/solicitudes/{app_id}").json()
+    doc_id = next(doc["id"] for doc in detail["documents"] if doc["kind"] == "kardex")
+    bank_payload = {
+        "bank_name": "Banco ficticio",
+        "bank_clabe": "000000000000000000",
+        "bank_account_holder": "Persona de Prueba",
+    }
+
+    assert student.get(f"{BEC}/solicitudes/{app_id}/anexo1").status_code == 200
+    assert student.get(f"{BEC}/solicitudes/{app_id}/documentos/{doc_id}").status_code == 200
+    for role in ("administrador", "evaluador", "escolares"):
+        assert clients[role].get(f"{BEC}/solicitudes/{app_id}/anexo1").status_code == 200
+        assert clients[role].get(f"{BEC}/solicitudes/{app_id}/documentos/{doc_id}").status_code == 200
+        assert clients[role].put(
+            f"{BEC}/solicitudes/{app_id}/datos-bancarios", json=bank_payload
+        ).status_code == 403
+    for role in ("otro", "docente", "auditor", "tesoreria", "vinculacion"):
+        assert clients[role].get(f"{BEC}/solicitudes/{app_id}/anexo1").status_code == 403
+        assert clients[role].get(f"{BEC}/solicitudes/{app_id}/documentos/{doc_id}").status_code == 403
+        assert clients[role].put(
+            f"{BEC}/solicitudes/{app_id}/datos-bancarios", json=bank_payload
+        ).status_code == 403
+
+
 def test_becas_orders_are_unique_and_never_invent_bank_references(clients):
     from app.modules.becas.models import ScholarshipPaymentOrder
 

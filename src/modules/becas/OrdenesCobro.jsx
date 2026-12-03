@@ -8,6 +8,9 @@ import {
   Trash2,
   Clock,
   FileSpreadsheet,
+  Upload,
+  FileText,
+  Download,
 } from "lucide-react";
 import { api, date } from "../../shared/api";
 import { useAuth } from "../../app/Auth";
@@ -23,9 +26,15 @@ export default function OrdenesCobro() {
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Cálculo de la orden interna
+  // Cálculo de la orden interna y folio externo opcional
   const [cuotaBase, setCuotaBase] = useState("");
   const [orderStudentPct, setOrderStudentPct] = useState("");
+  const [externalFolio, setExternalFolio] = useState("");
+
+  // Adjuntar PDF de orden generada en página de Puebla
+  const [attachOrderId, setAttachOrderId] = useState(null);
+  const [attachFile, setAttachFile] = useState(null);
+  const [attaching, setAttaching] = useState(false);
 
   const [paymentOrderId, setPaymentOrderId] = useState(null);
   const [externalReference, setExternalReference] = useState("");
@@ -106,15 +115,43 @@ export default function OrdenesCobro() {
           scheduled_date: `${scheduledDate}T12:00:00Z`,
           cuota_base: Number(cuotaBase),
           student_percentage: orderStudentPct === "" ? undefined : Number(orderStudentPct),
+          external_folio: externalFolio.trim() || undefined,
         },
       });
-      setSuccessMsg(`Orden interna ${res.folio_orden} registrada por $${res.amount.toFixed(2)} MXN. Tesorería debe proporcionar las instrucciones de pago.`);
+      setSuccessMsg(`Orden ${res.folio_orden} registrada por $${res.amount.toFixed(2)} MXN y notificada al estudiante con copia a Becas.`);
       setShowGenerateModal(false);
+      setExternalFolio("");
       refreshOrders();
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleAttachPdf(e) {
+    e.preventDefault();
+    if (!attachFile) {
+      setErrorMsg("Selecciona el archivo PDF de la orden de pago.");
+      return;
+    }
+    setAttaching(true);
+    setErrorMsg("");
+    try {
+      const fd = new FormData();
+      fd.append("file", attachFile);
+      const res = await api(`/becas/ordenes-cobro/${attachOrderId}/archivo`, {
+        method: "POST",
+        body: fd,
+      });
+      setSuccessMsg(res.message || "PDF adjuntado y enviado por correo al estudiante con copia a Becas.");
+      setAttachOrderId(null);
+      setAttachFile(null);
+      refreshOrders();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setAttaching(false);
     }
   }
 
@@ -142,10 +179,14 @@ export default function OrdenesCobro() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", flexWrap: "wrap", gap: "12px" }}>
         <div>
           <h2 style={{ margin: "0 0 4px 0", fontSize: "1.25rem", color: "var(--brand)" }}>
-            Órdenes internas de becas
+            {["evaluador", "escolares"].includes(user.role)
+              ? "Órdenes de cobro emitidas por Tesorería (Copia de consulta)"
+              : "Órdenes internas de becas"}
           </h2>
           <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--muted)" }}>
-            Tesorería registra importes y verifica pagos con evidencia externa. El portal no genera líneas de captura ni procesa pagos.
+            {["evaluador", "escolares"].includes(user.role)
+              ? "Consulta en solo lectura de las órdenes y archivos PDF enviados por Tesorería a los estudiantes."
+              : "Tesorería consulta los importes asignados por Becas, adjunta el PDF de la orden generada externamente y envía notificación con copia a Becas."}
           </p>
         </div>
         {user.role === "tesoreria" && (
@@ -170,6 +211,80 @@ export default function OrdenesCobro() {
         </div>
       )}
       {errorMsg && !showGenerateModal && !paymentOrderId && <Alert>{errorMsg}</Alert>}
+
+      {/* Lista compartida por Becas para Tesorería */}
+      {user.role === "tesoreria" && approvedApps && approvedApps.length > 0 && (
+        <section style={{ marginBottom: "20px", background: "var(--surface)", border: "1px solid var(--line)", padding: "16px", borderRadius: "var(--radius)" }}>
+          <h3 style={{ margin: "0 0 8px 0", fontSize: "1rem", color: "var(--brand)" }}>
+            Lista de Estudiantes Aceptados (Asignaciones de Becas)
+          </h3>
+          <p style={{ margin: "0 0 12px 0", fontSize: "0.8125rem", color: "var(--muted)" }}>
+            Porcentajes y montos asignados por el área de Becas para capturar manualmente en el portal externo y adjuntar la orden de pago.
+          </p>
+          <div className="audit-table-wrapper">
+            <table className="table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
+              <thead>
+                <tr style={{ background: "var(--canvas)", textAlign: "left" }}>
+                  <th style={{ padding: "8px 10px" }}>Folio</th>
+                  <th style={{ padding: "8px 10px" }}>Estudiante</th>
+                  <th style={{ padding: "8px 10px" }}>Carrera / Periodo</th>
+                  <th style={{ padding: "8px 10px" }}>% Beca / % A cubrir</th>
+                  <th style={{ padding: "8px 10px" }}>Monto asignado</th>
+                  <th style={{ padding: "8px 10px", textAlign: "right" }}>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                {approvedApps.map((cand) => (
+                  <tr key={cand.id} style={{ borderTop: "1px solid var(--line)" }}>
+                    <td style={{ padding: "8px 10px", fontWeight: "700" }}>{cand.folio}</td>
+                    <td style={{ padding: "8px 10px" }}>
+                      <strong>{cand.applicant.name}</strong>
+                      <small style={{ display: "block", color: "var(--muted)" }}>{cand.applicant.email}</small>
+                    </td>
+                    <td style={{ padding: "8px 10px" }}>
+                      {cand.major}
+                      <small style={{ display: "block", color: "var(--muted)" }}>{cand.periodo_actual}</small>
+                    </td>
+                    <td style={{ padding: "8px 10px" }}>
+                      <span style={{ color: "var(--green)", fontWeight: "700" }}>
+                        {cand.discount_percentage != null ? `${cand.discount_percentage}% Beca` : "Por definir"}
+                      </span>
+                      <small style={{ display: "block", color: "var(--muted)" }}>
+                        Cubre estudiante: {cand.student_percentage != null ? `${cand.student_percentage}%` : "N/D"}
+                      </small>
+                    </td>
+                    <td style={{ padding: "8px 10px", fontWeight: "700", color: "var(--brand)" }}>
+                      {cand.assigned_amount != null ? `$${Number(cand.assigned_amount).toLocaleString("es-MX")} MXN` : "Por definir"}
+                    </td>
+                    <td style={{ padding: "8px 10px", textAlign: "right" }}>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        style={{ fontSize: "0.75rem", padding: "4px 8px" }}
+                        onClick={() => {
+                          setAppId(String(cand.id));
+                          setPeriod(cand.periodo_actual || "septiembre - diciembre 2026");
+                          const pct = cand.student_percentage != null ? Number(cand.student_percentage) : 100;
+                          setOrderStudentPct(cand.student_percentage != null ? String(cand.student_percentage) : "");
+                          if (cand.assigned_amount != null && pct > 0) {
+                            setCuotaBase(String(Math.round((cand.assigned_amount / (pct / 100)) * 100) / 100));
+                          } else if (cand.assigned_amount != null) {
+                            setCuotaBase(String(cand.assigned_amount));
+                          }
+                          setShowGenerateModal(true);
+                          setErrorMsg("");
+                        }}
+                      >
+                        Registrar orden
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* Tarjetas resumen */}
       <div className="becas-stats-grid">
@@ -246,6 +361,17 @@ export default function OrdenesCobro() {
                       <div style={{ fontFamily: "monospace", fontSize: "0.8125rem", fontWeight: "700" }}>
                         {ord.reference || ord.folio_orden}
                       </div>
+                      {ord.has_order_file && user.role !== "auditor" && (
+                        <a
+                          href={`/api/v1/becas/ordenes-cobro/${ord.id}/archivo`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="button button-secondary"
+                          style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.6875rem", padding: "3px 8px", marginTop: "4px" }}
+                        >
+                          <Download size={12} /> Descargar PDF ({ord.order_file_name || "Orden"})
+                        </a>
+                      )}
                     </td>
                     <td style={{ padding: "12px" }}>
                       <span className={`badge ${ord.status === "pagada" ? "badge-validado" : ord.status === "dispersada" ? "badge-validado" : "badge-pendiente"}`}>
@@ -259,6 +385,21 @@ export default function OrdenesCobro() {
                     </td>
                     <td style={{ padding: "12px", textAlign: "right" }}>
                       <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                        {user.role === "tesoreria" && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            style={{ fontSize: "0.75rem", padding: "4px 8px" }}
+                            onClick={() => {
+                              setAttachOrderId(ord.id);
+                              setAttachFile(null);
+                              setErrorMsg("");
+                            }}
+                            title="Adjuntar PDF de la orden y enviar al alumno con copia a Becas"
+                          >
+                            <Upload size={12} /> {ord.has_order_file ? "Actualizar PDF" : "Adjuntar PDF y Enviar"}
+                          </button>
+                        )}
                         {user.role === "tesoreria" && ord.status === "programada" && (
                           <button
                             type="button"
@@ -401,6 +542,13 @@ export default function OrdenesCobro() {
             </div>
 
             <Field
+              label="Folio o referencia de orden externa (opcional)"
+              value={externalFolio}
+              onChange={(e) => setExternalFolio(e.target.value)}
+              placeholder="Ej. Folio generado en el portal de Puebla"
+            />
+
+            <Field
               label="Periodo / Cuatrimestre de aplicación"
               required
               value={period}
@@ -449,6 +597,31 @@ export default function OrdenesCobro() {
             <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
               <button type="button" className="button button-secondary" onClick={() => setPaymentOrderId(null)} disabled={verifying}>Cancelar</button>
               <BusyButton busy={verifying} busyText="Registrando…" type="submit" className="button button-primary">Registrar verificación manual</BusyButton>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {attachOrderId && (
+        <Modal title="Adjuntar PDF de Orden y Enviar Correo" onClose={() => setAttachOrderId(null)}>
+          <form onSubmit={handleAttachPdf} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+            {errorMsg && <Alert>{errorMsg}</Alert>}
+            <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--muted)" }}>
+              Sube el archivo PDF de la orden generada en el portal externo. El sistema enviará el documento al correo del estudiante, creará su notificación y enviará copia al área de Becas.
+            </p>
+            <input
+              type="file"
+              accept=".pdf"
+              required
+              onChange={(e) => setAttachFile(e.target.files[0])}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button type="button" className="button button-secondary" onClick={() => setAttachOrderId(null)} disabled={attaching}>
+                Cancelar
+              </button>
+              <BusyButton busy={attaching} busyText="Enviando…" type="submit" className="button button-primary">
+                <Upload size={14} /> Adjuntar y Enviar con Copia
+              </BusyButton>
             </div>
           </form>
         </Modal>

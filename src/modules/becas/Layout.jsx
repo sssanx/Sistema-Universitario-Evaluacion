@@ -13,26 +13,26 @@ export default function BecasLayout() {
       ["/becas/solicitudes", "Mis solicitudes"],
       ["/becas/socioeconomico", "Estudio socioeconómico"],
       ["/becas/renovacion", "Renovación"],
+      ["/becas/ordenes-cobro", "Órdenes de cobro"],
     ];
-  } else if (role === "escolares") {
+  } else if (role === "escolares" || role === "evaluador") {
+    // La responsable de Becas (evaluador / escolares) concentra la gestión completa excepto emitir/validar cobros
     links = [
       ["/becas", "Catálogo"],
       ["/becas/admin-convocatorias", "Convocatorias y reglas"],
-      ["/becas/dashboard", "Padrón y estadísticas"],
-    ];
-  } else if (role === "evaluador") {
-    links = [
-      ["/becas", "Catálogo"],
-      ["/becas/dictamen", "Panel de Dictaminación"],
-      ["/becas/renovacion", "Resolución de Renovaciones"],
+      ["/becas/dictamen", "Dictaminación y revisión"],
+      ["/becas/renovacion", "Renovaciones"],
+      ["/becas/ordenes-cobro", "Órdenes de cobro (Copia)"],
+      ["/becas/dashboard", "Gráficas y reportes"],
     ];
   } else if (role === "tesoreria") {
     links = [
-      ["/becas/ordenes-cobro", "Órdenes de cobro y pagos"],
+      ["/becas/ordenes-cobro", "Órdenes de cobro"],
     ];
   } else if (role === "auditor") {
     links = [
       ["/becas/dashboard", "Tablero y auditoría"],
+      ["/becas/ordenes-cobro", "Órdenes de cobro"],
     ];
   } else {
     // administrador u otros roles directivos

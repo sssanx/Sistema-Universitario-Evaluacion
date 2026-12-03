@@ -91,7 +91,7 @@ export default function Solicitudes() {
   async function handleUpload(e) {
     e.preventDefault();
     if (!uploadFile) {
-      setUploadErr("Selecciona un archivo PDF o JPG para cargar.");
+      setUploadErr("Selecciona un archivo PDF para cargar.");
       return;
     }
     setUploading(true);
@@ -107,7 +107,7 @@ export default function Solicitudes() {
         method: "POST",
         body: formData,
       });
-      setUploadMsg("Documento cargado correctamente.");
+      setUploadMsg("Documento corregido y enviado a revisión.");
       setUploadFile(null);
       refreshDetail();
     } catch (err) {
@@ -195,7 +195,7 @@ export default function Solicitudes() {
     );
   };
 
-  const isStaff = ["administrador", "escolares"].includes(user?.role);
+  const isStaff = ["administrador", "escolares", "evaluador"].includes(user?.role);
 
   return (
     <div>
@@ -458,11 +458,12 @@ export default function Solicitudes() {
                     {appDetail.study_level ? ` · ${appDetail.study_level}` : ""}
                   </p>
                 </div>
-                {appDetail.student_percentage && (
+                {appDetail.student_percentage != null && (
                   <div>
                     <small style={{ color: "var(--muted)" }}>Esquema de beca (dictamen)</small>
                     <p style={{ margin: "2px 0 0 0", fontWeight: "700", color: "var(--brand)" }}>
-                      Pagas {appDetail.student_percentage}% (Beca: {appDetail.discount_percentage}%)
+                      Pagas {appDetail.student_percentage}% (Condonación: {appDetail.discount_percentage}%)
+                      {appDetail.assigned_amount != null ? ` · $${Number(appDetail.assigned_amount).toLocaleString("es-MX")} MXN` : ""}
                     </p>
                   </div>
                 )}
@@ -615,89 +616,144 @@ export default function Solicitudes() {
               {/* Carga y Gestión de Documentos */}
               <div>
                 <h4 style={{ margin: "0 0 8px 0" }}>Documentación del expediente</h4>
-                <p style={{ margin: "0 0 12px 0", fontSize: "0.8125rem", color: "var(--muted)" }}>
-                  Sube tus comprobantes en formato PDF o JPG (máximo 5 MB por archivo).
-                </p>
+                {(() => {
+                  const rejectedDocs = (appDetail.documents || []).filter((d) => d.status === "rechazado");
+                  const canEditDocs = Boolean(appDetail.allow_doc_edit) && rejectedDocs.length > 0 && ["recibida", "revision"].includes(appDetail.status);
+                  const allowedKinds = DOCUMENTOS_BECA.filter((d) => rejectedDocs.some((r) => r.kind === d.id));
+                  const effectiveKind = allowedKinds.some((k) => k.id === uploadKind)
+                    ? uploadKind
+                    : allowedKinds[0]?.id || "";
 
-                {uploadMsg && <div className="alert success">{uploadMsg}</div>}
-                {uploadErr && <Alert>{uploadErr}</Alert>}
-
-                <form
-                  onSubmit={handleUpload}
-                  style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "16px" }}
-                >
-                  <select
-                    value={uploadKind}
-                    onChange={(e) => setUploadKind(e.target.value)}
-                    style={{ padding: "8px", borderRadius: "var(--radius)", border: "1px solid var(--line)" }}
-                  >
-                    {DOCUMENTOS_BECA.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} {d.required ? "(Obligatorio)" : "(Opcional)"}
-                      </option>
-                    ))}
-                  </select>
-
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    onChange={(e) => setUploadFile(e.target.files[0])}
-                    style={{ padding: "6px" }}
-                  />
-
-                  <BusyButton busy={uploading} busyText="Subiendo…" type="submit" className="button button-primary">
-                    <Upload size={16} /> Adjuntar archivo
-                  </BusyButton>
-                </form>
-
-                {/* Lista de documentos ya subidos */}
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  {DOCUMENTOS_BECA.map((tipo) => {
-                    const uploaded = appDetail.documents.find((d) => d.kind === tipo.id);
-                    return (
-                      <div
-                        key={tipo.id}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "10px 14px",
-                          border: "1px solid var(--line)",
-                          borderRadius: "var(--radius)",
-                          background: uploaded ? "var(--surface)" : "var(--canvas)",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                          <FileText size={18} color={uploaded ? "var(--green)" : "var(--muted)"} />
-                          <div>
-                            <p style={{ margin: 0, fontWeight: "600", fontSize: "0.875rem" }}>
-                              {tipo.name}
-                            </p>
-                            <small style={{ color: "var(--muted)" }}>
-                              {uploaded
-                                ? `${uploaded.name} (${(uploaded.size / 1024).toFixed(0)} KB)`
-                                : tipo.required
-                                ? "Pendiente de adjuntar"
-                                : "Opcional"}
-                            </small>
-                          </div>
-                        </div>
-
-                        {uploaded && (
-                          <a
-                            href={`/api/v1/becas/solicitudes/${appDetail.id}/documentos/${uploaded.id}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="button button-secondary"
-                            style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                  return (
+                    <>
+                      {canEditDocs ? (
+                        <div style={{ background: "#fef2f2", border: "1px solid #fecaca", padding: "12px", borderRadius: "var(--radius)", marginBottom: "14px" }}>
+                          <p style={{ margin: "0 0 8px 0", fontSize: "0.8125rem", color: "#991b1b", fontWeight: "600" }}>
+                            Tienes observaciones negativas autorizadas para corrección. Sube únicamente el archivo PDF corregido (máx. 10 MB):
+                          </p>
+                          {uploadMsg && <div className="alert success">{uploadMsg}</div>}
+                          {uploadErr && <Alert>{uploadErr}</Alert>}
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (effectiveKind && effectiveKind !== uploadKind) setUploadKind(effectiveKind);
+                              if (!uploadFile) {
+                                setUploadErr("Selecciona un archivo PDF para cargar.");
+                                return;
+                              }
+                              setUploading(true);
+                              setUploadErr("");
+                              setUploadMsg("");
+                              const formData = new FormData();
+                              formData.append("kind", effectiveKind);
+                              formData.append("file", uploadFile);
+                              api(`/becas/solicitudes/${selectedAppId}/documentos`, { method: "POST", body: formData })
+                                .then(() => {
+                                  setUploadMsg("Documento corregido y enviado a revisión.");
+                                  setUploadFile(null);
+                                  refreshDetail();
+                                })
+                                .catch((err) => setUploadErr(err.message))
+                                .finally(() => setUploading(false));
+                            }}
+                            style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}
                           >
-                            Descargar
-                          </a>
+                            <select
+                              value={effectiveKind}
+                              onChange={(e) => setUploadKind(e.target.value)}
+                              style={{ padding: "8px", borderRadius: "var(--radius)", border: "1px solid var(--line)" }}
+                            >
+                              {allowedKinds.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.name}
+                                </option>
+                              ))}
+                            </select>
+
+                            <input
+                              type="file"
+                              accept=".pdf"
+                              onChange={(e) => setUploadFile(e.target.files[0])}
+                              style={{ padding: "6px" }}
+                            />
+
+                            <BusyButton busy={uploading} busyText="Subiendo…" type="submit" className="button button-primary">
+                              <Upload size={16} /> Reemplazar documento
+                            </BusyButton>
+                          </form>
+                        </div>
+                      ) : (
+                        <p style={{ margin: "0 0 12px 0", fontSize: "0.8125rem", color: "var(--muted)" }}>
+                          {rejectedDocs.length > 0
+                            ? "Tienes observaciones pendientes de autorización por parte de la responsable de Becas para modificar tus documentos."
+                            : "Tu documentación se encuentra recibida o validada sin observaciones pendientes; no es necesario ni está permitido modificar archivos."}
+                        </p>
+                      )}
+
+                      {/* Lista de documentos adjuntos */}
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                        {appDetail.documents.length === 0 ? (
+                          <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--muted)" }}>
+                            No se adjuntaron documentos en esta modalidad (validación interna).
+                          </p>
+                        ) : (
+                          appDetail.documents.map((uploaded) => {
+                            const tipo = DOCUMENTOS_BECA.find((d) => d.id === uploaded.kind);
+                            return (
+                              <div
+                                key={uploaded.id}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  padding: "10px 14px",
+                                  border: "1px solid var(--line)",
+                                  borderRadius: "var(--radius)",
+                                  background: uploaded.status === "rechazado" ? "#fef2f2" : "var(--surface)",
+                                  gap: "10px",
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                                  <FileText size={18} color={uploaded.status === "validado" ? "var(--green)" : uploaded.status === "rechazado" ? "#b91c1c" : "var(--muted)"} />
+                                  <div>
+                                    <p style={{ margin: 0, fontWeight: "600", fontSize: "0.875rem" }}>
+                                      {tipo?.name || uploaded.kind}
+                                      <span
+                                        className={`badge ${uploaded.status === "validado" ? "badge-validado" : uploaded.status === "rechazado" ? "badge-rechazado" : "badge-revision"}`}
+                                        style={{ marginLeft: "8px", fontSize: "0.6875rem" }}
+                                      >
+                                        {uploaded.status === "validado" ? "Validado" : uploaded.status === "rechazado" ? "Con observación" : "En revisión"}
+                                      </span>
+                                    </p>
+                                    <small style={{ color: "var(--muted)" }}>
+                                      {uploaded.name} ({(uploaded.size / 1024).toFixed(0)} KB)
+                                    </small>
+                                    {uploaded.note && (
+                                      <small style={{ display: "block", color: "#991b1b", marginTop: "2px" }}>
+                                        Observación de Becas: {uploaded.note}
+                                      </small>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <a
+                                  href={`/api/v1/becas/solicitudes/${appDetail.id}/documentos/${uploaded.id}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="button button-secondary"
+                                  style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                                >
+                                  Descargar
+                                </a>
+                              </div>
+                            );
+                          })
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Botones de acción inferior */}

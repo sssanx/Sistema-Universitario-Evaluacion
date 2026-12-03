@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Response, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Form, Response, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field as PydField
 from sqlalchemy import select, func, desc
@@ -12,6 +12,13 @@ from sqlalchemy.orm import Session
 from ...core.database import get_db, DATA_DIR
 from ...core.models import User, Notification, uid, now
 from ...core.security import current_user, require_role
+from .email_service import (
+    send_becas_email,
+    build_approval_email,
+    build_rejection_email,
+    build_doc_observation_email,
+    build_payment_order_email,
+)
 from .models import (
     ScholarshipCall,
     ScholarshipApplication,
@@ -43,6 +50,36 @@ router = APIRouter(prefix="/api/v1/becas", tags=["Becas"])
 
 def utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def modalidad_label(modalidad_id: str) -> str:
+    for m in MODALIDADES:
+        if m["id"] == modalidad_id:
+            return m["name"]
+    return modalidad_id
+
+
+def becas_officer_emails(db: Session) -> list[str]:
+    officers = db.scalars(select(User).where(User.role.in_(("evaluador", "escolares")))).all()
+    return list(dict.fromkeys(u.email for u in officers if u.email))
+
+
+def becas_officer_ids(db: Session) -> list[str]:
+    officers = db.scalars(select(User).where(User.role.in_(("evaluador", "escolares")))).all()
+    return [u.id for u in officers]
+
+
+def required_docs_for_application(call: ScholarshipCall, app: ScholarshipApplication) -> set[str]:
+    req: set[str] = set()
+    if call.modalidad == "escasos_recursos":
+        req.add("anexo1_protesta")
+    elif call.modalidad == "alimenticia":
+        req.add("valoracion_medica")
+    elif call.modalidad == "hijos_personal":
+        req.update({"acta_nacimiento", "constancia_laboral_rh"})
+    if (getattr(app, "study_system", "presencial") or "presencial").lower() == "mixto":
+        req.add("constancia_laboral_coordinador")
+    return req
 
 
 def audit_becas(db: Session, user: User, action: str, target_type: str, target_id: str, details: str = "", ip: str = "127.0.0.1"):
@@ -101,6 +138,7 @@ def list_calls(db: Session = Depends(get_db)):
             "results_published": getattr(c, "results_published", False),
             "periodo_actual": getattr(c, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026",
             "periodo_anterior": getattr(c, "periodo_anterior", "mayo - agosto 2026") or "mayo - agosto 2026",
+            "fecha_reinscripcion": getattr(c, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026",
             "cuatrimestres_habilitados": parse_json_field(getattr(c, "cuatrimestres_habilitados", None), ["3°", "5°", "6°", "9°"]),
             "carreras_habilitadas": parse_json_field(getattr(c, "carreras_habilitadas", None), []),
             "accepting": c.is_active and utc(c.start_date) <= now() <= utc(c.end_date),
@@ -115,13 +153,14 @@ class CreateCallPayload(BaseModel):
     modalidad: str = PydField(min_length=3, max_length=30)
     description: str = PydField(min_length=10)
     min_gpa: float = PydField(ge=6.0, le=10.0)
-    amount: float = PydField(gt=0)
-    slots: int = PydField(gt=0)
+    amount: float = PydField(default=0.0, ge=0)
+    slots: int = PydField(default=0, ge=0)
     start_date: str
     end_date: str
     custom_questions: list = []
     periodo_actual: str = "septiembre - diciembre 2026"
     periodo_anterior: str = "mayo - agosto 2026"
+    fecha_reinscripcion: str = "lunes 31 de agosto de 2026"
     cuatrimestres_habilitados: list = ["3°", "5°", "6°", "9°"]
     carreras_habilitadas: list = []
 
@@ -156,6 +195,7 @@ def create_call(
         is_active=True,
         periodo_actual=payload.periodo_actual,
         periodo_anterior=payload.periodo_anterior,
+        fecha_reinscripcion=payload.fecha_reinscripcion,
         cuatrimestres_habilitados=json.dumps(payload.cuatrimestres_habilitados, ensure_ascii=False),
         carreras_habilitadas=json.dumps(payload.carreras_habilitadas, ensure_ascii=False),
         custom_questions=json.dumps(payload.custom_questions, ensure_ascii=False),
@@ -169,7 +209,7 @@ def create_call(
         f"Convocatoria creada: {code}",
         "ScholarshipCall",
         str(call.id),
-        f"Título: {payload.title}, Monto: ${payload.amount}, Periodo: {payload.periodo_actual}",
+        f"Título: {payload.title}, Periodo: {payload.periodo_actual}",
         request.client.host if request.client else "127.0.0.1",
     )
     db.commit()
@@ -188,6 +228,7 @@ class UpdateCallPayload(BaseModel):
     is_active: bool | None = None
     periodo_actual: str | None = None
     periodo_anterior: str | None = None
+    fecha_reinscripcion: str | None = None
     cuatrimestres_habilitados: list | None = None
     carreras_habilitadas: list | None = None
 
@@ -221,6 +262,8 @@ def update_call(
         call.periodo_actual = payload.periodo_actual
     if payload.periodo_anterior is not None:
         call.periodo_anterior = payload.periodo_anterior
+    if payload.fecha_reinscripcion is not None:
+        call.fecha_reinscripcion = payload.fecha_reinscripcion
     if payload.cuatrimestres_habilitados is not None:
         call.cuatrimestres_habilitados = json.dumps(payload.cuatrimestres_habilitados, ensure_ascii=False)
     if payload.carreras_habilitadas is not None:
@@ -251,7 +294,7 @@ def delete_call(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    require_role(user, "administrador", "escolares")
+    require_role(user, "administrador", "escolares", "evaluador")
     call = db.get(ScholarshipCall, call_id)
     if not call:
         raise HTTPException(404, "Convocatoria no encontrada.")
@@ -307,6 +350,7 @@ def get_call(call_id: int, db: Session = Depends(get_db)):
         "results_published": getattr(c, "results_published", False),
         "periodo_actual": getattr(c, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026",
         "periodo_anterior": getattr(c, "periodo_anterior", "mayo - agosto 2026") or "mayo - agosto 2026",
+        "fecha_reinscripcion": getattr(c, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026",
         "cuatrimestres_habilitados": json.loads(getattr(c, "cuatrimestres_habilitados", None) or '["3°", "5°", "6°", "9°"]'),
         "carreras_habilitadas": json.loads(getattr(c, "carreras_habilitadas", None) or '[]'),
         "accepting": c.is_active and utc(c.start_date) <= now() <= utc(c.end_date),
@@ -318,10 +362,11 @@ def get_call(call_id: int, db: Session = Depends(get_db)):
 def publish_call_results(
     call_id: int,
     request: Request,
+    tasks: BackgroundTasks,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Cierra la convocatoria y publica los resultados registrados en el portal."""
+    """Cierra la convocatoria, publica los resultados y envía los correos predeterminados a los postulantes."""
     require_role(user, "administrador", "evaluador", "escolares")
     call = db.get(ScholarshipCall, call_id)
     if not call:
@@ -329,28 +374,66 @@ def publish_call_results(
     call.is_active = False
     call.results_published = True
 
-    # Notificar a los aspirantes que los resultados definitivos están disponibles
-    apps = db.scalars(select(ScholarshipApplication).where(ScholarshipApplication.call_id == call.id)).all()
-    for a in apps:
-        status_txt = "favorable (Beca Aprobada)" if a.status in ("aprobada", "renovada") else ("no favorable" if a.status == "rechazada" else "en revisión")
+    periodo_actual = getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026"
+    fecha_re = getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026"
+    mod_name = modalidad_label(call.modalidad)
+
+    # Notificar y enviar correo predeterminado a cada aspirante
+    rows = db.execute(
+        select(ScholarshipApplication, User)
+        .join(User, ScholarshipApplication.user_id == User.id)
+        .where(ScholarshipApplication.call_id == call.id)
+    ).all()
+    emails_queued = 0
+    for a, applicant in rows:
+        status_txt = "favorable (Beca Aprobada)" if a.status in ("aprobada", "renovada", "concluida") else ("no favorable" if a.status == "rechazada" else "en revisión")
         db.add(
             Notification(
                 user_id=a.user_id,
-                message=f"Se publicaron los resultados registrados de la convocatoria '{call.title}'. El dictamen de tu folio {a.folio} es: {status_txt}.",
+                message=f"Se publicaron los resultados de la convocatoria '{call.title}'. El dictamen de tu folio {a.folio} es: {status_txt}.",
+                target_path=f"/becas/solicitud/{a.id}",
             )
         )
+        if applicant.email and a.status in ("aprobada", "renovada", "concluida"):
+            subj, body = build_approval_email(
+                student_name=applicant.name,
+                folio=a.folio or f"BEC-{a.id}",
+                modalidad_label=mod_name,
+                periodo_actual=periodo_actual,
+                fecha_reinscripcion=fecha_re,
+                discount_percentage=a.discount_percentage,
+                student_percentage=a.student_percentage,
+                assigned_amount=getattr(a, "assigned_amount", None),
+            )
+            tasks.add_task(send_becas_email, applicant.email, subj, body)
+            emails_queued += 1
+        elif applicant.email and a.status == "rechazada":
+            subj, body = build_rejection_email(
+                student_name=applicant.name,
+                folio=a.folio or f"BEC-{a.id}",
+                modalidad_label=mod_name,
+                periodo_actual=periodo_actual,
+                committee_notes=a.committee_notes or "No cubrió los requisitos establecidos en la convocatoria.",
+            )
+            tasks.add_task(send_becas_email, applicant.email, subj, body)
+            emails_queued += 1
 
     audit_becas(
         db,
         user,
-        f"Resultados publicados en el portal: {call.code}",
+        f"Resultados publicados y correos enviados: {call.code}",
         "ScholarshipCall",
         str(call.id),
-        f"Convocatoria: {call.title}, Folios evaluados: {len(apps)}",
+        f"Convocatoria: {call.title}, Folios evaluados: {len(rows)}, Correos en cola: {emails_queued}",
         request.client.host if request.client else "127.0.0.1",
     )
     db.commit()
-    return {"message": "Resultados publicados en el portal.", "results_published": True, "published": True}
+    return {
+        "message": f"Resultados publicados en el portal y {emails_queued} correo(s) institucional(es) programados.",
+        "results_published": True,
+        "published": True,
+        "emails_queued": emails_queued,
+    }
 
 
 @router.get("/convocatorias/{call_id}/resultados")
@@ -432,6 +515,10 @@ def list_applications(
             "committee_notes": app.committee_notes,
             "discount_percentage": app.discount_percentage,
             "student_percentage": app.student_percentage,
+            "assigned_amount": getattr(app, "assigned_amount", None),
+            "allow_doc_edit": bool(getattr(app, "allow_doc_edit", False)),
+            "periodo_actual": getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026",
+            "fecha_reinscripcion": getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026",
             "created_at": app.created_at.isoformat(),
             "applicant": {
                 "id": applicant.id,
@@ -477,15 +564,22 @@ def create_application(
     if call.modalidad == "escasos_recursos" and payload.gpa < 8.5 and call.min_gpa >= 8.5:
         raise HTTPException(400, "La Beca de Escasos Recursos Económicos requiere un promedio mínimo de 8.50.")
 
-    # Check if student already applied to this call
-    existing = db.scalar(
-        select(ScholarshipApplication).where(
-            ScholarshipApplication.call_id == payload.call_id,
+    # Verificar que el estudiante solo pueda postularse a UNA beca por periodo cuatrimestral (sin importar estatus)
+    periodo_actual = getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026"
+    existing_in_period = db.execute(
+        select(ScholarshipApplication, ScholarshipCall)
+        .join(ScholarshipCall, ScholarshipApplication.call_id == ScholarshipCall.id)
+        .where(
             ScholarshipApplication.user_id == user.id,
+            ScholarshipCall.periodo_actual == periodo_actual,
         )
-    )
-    if existing:
-        raise HTTPException(400, "Ya cuentas con una solicitud registrada para esta convocatoria.")
+    ).first()
+    if existing_in_period:
+        existing_app, _ = existing_in_period
+        raise HTTPException(
+            400,
+            f"Solo puedes postularte a una beca por periodo ({periodo_actual}). Ya registraste el folio {existing_app.folio}.",
+        )
 
     # Get socioeconomic score if available
     socio = db.scalar(select(ScholarshipSocioeconomic).where(ScholarshipSocioeconomic.user_id == user.id))
@@ -579,6 +673,8 @@ def get_application_detail(
         "committee_notes": app.committee_notes,
         "discount_percentage": app.discount_percentage,
         "student_percentage": app.student_percentage,
+        "assigned_amount": getattr(app, "assigned_amount", None),
+        "allow_doc_edit": bool(getattr(app, "allow_doc_edit", False)),
         "created_at": app.created_at.isoformat(),
         "call": {
             "id": call.id,
@@ -587,6 +683,8 @@ def get_application_detail(
             "modalidad": call.modalidad,
             "min_gpa": call.min_gpa,
             "amount": call.amount,
+            "periodo_actual": getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026",
+            "fecha_reinscripcion": getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026",
         },
         "applicant": {
             "id": applicant.id,
@@ -631,6 +729,9 @@ class DictamenPayload(BaseModel):
     score: float | None = None
     discount_percentage: float | None = PydField(default=None, ge=0, le=100)
     student_percentage: float | None = PydField(default=None, ge=0, le=100)
+    assigned_amount: float | None = PydField(default=None, ge=0)
+    verified_kardex: bool = False
+    send_email: bool = False
     version: int | None = None
 
 
@@ -639,6 +740,7 @@ def submit_dictamen(
     app_id: int,
     payload: DictamenPayload,
     request: Request,
+    tasks: BackgroundTasks,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -654,24 +756,21 @@ def submit_dictamen(
     if payload.version is not None and current_version != payload.version:
         raise HTTPException(409, "La solicitud cambió o ya tiene dictamen. Recarga el expediente.")
 
-    if hasattr(app, "version"):
-        app.version = current_version + 1
+    prev_status = app.status
+    call = db.get(ScholarshipCall, app.call_id)
 
-    app.status = payload.decision
-    app.committee_notes = payload.committee_notes
-    if payload.score is not None:
-        app.socioeconomic_score = payload.score
-
-    # Asignación de porcentaje de beca / porcentaje a pagar por el estudiante
+    # Validación previa a aprobación
     if payload.decision == "aprobada":
         if (payload.student_percentage is not None and payload.discount_percentage is not None
                 and abs(payload.student_percentage + payload.discount_percentage - 100) > 0.01):
             raise HTTPException(400, "Los porcentajes de aportación y apoyo deben sumar 100.")
-        required_kinds = {d["id"] for d in DOCUMENTOS if d.get("required")}
+        required_kinds = required_docs_for_application(call, app)
         docs = db.scalars(select(ScholarshipDocument).where(ScholarshipDocument.application_id == app.id)).all()
         validated_kinds = {d.kind for d in docs if d.status == "validado"}
         if not required_kinds.issubset(validated_kinds):
             raise HTTPException(409, "No se puede aprobar la solicitud sin toda la documentación obligatoria validada.")
+        if prev_status == "recibida" and not validated_kinds and not payload.verified_kardex:
+            raise HTTPException(409, "Marca la solicitud en revisión o valida la documentación antes de aprobar.")
         if payload.student_percentage is not None:
             app.student_percentage = float(payload.student_percentage)
             app.discount_percentage = round(100.0 - app.student_percentage, 1)
@@ -681,10 +780,22 @@ def submit_dictamen(
         else:
             app.discount_percentage = None
             app.student_percentage = None
+        if payload.assigned_amount is not None:
+            app.assigned_amount = float(payload.assigned_amount)
+
+    if hasattr(app, "version"):
+        app.version = current_version + 1
+
+    app.status = payload.decision
+    app.committee_notes = payload.committee_notes
+    if payload.score is not None:
+        app.socioeconomic_score = payload.score
+    if payload.decision in ("aprobada", "rechazada"):
+        app.allow_doc_edit = False
 
     app.updated_at = now()
 
-    # Notificar al aspirante
+    # Notificar al aspirante en portal
     db.add(
         Notification(
             user_id=app.user_id,
@@ -693,13 +804,41 @@ def submit_dictamen(
         )
     )
 
+    # Envío opcional inmediato de correo predeterminado al emitir dictamen
+    applicant = db.get(User, app.user_id)
+    if payload.send_email and applicant and applicant.email:
+        periodo_actual = getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026"
+        fecha_re = getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026"
+        mod_name = modalidad_label(call.modalidad)
+        if payload.decision == "aprobada":
+            subj, body = build_approval_email(
+                student_name=applicant.name,
+                folio=app.folio or f"BEC-{app.id}",
+                modalidad_label=mod_name,
+                periodo_actual=periodo_actual,
+                fecha_reinscripcion=fecha_re,
+                discount_percentage=app.discount_percentage,
+                student_percentage=app.student_percentage,
+                assigned_amount=getattr(app, "assigned_amount", None),
+            )
+            tasks.add_task(send_becas_email, applicant.email, subj, body)
+        elif payload.decision == "rechazada":
+            subj, body = build_rejection_email(
+                student_name=applicant.name,
+                folio=app.folio or f"BEC-{app.id}",
+                modalidad_label=mod_name,
+                periodo_actual=periodo_actual,
+                committee_notes=payload.committee_notes,
+            )
+            tasks.add_task(send_becas_email, applicant.email, subj, body)
+
     audit_becas(
         db,
         user,
         f"Dictamen emitido: {payload.decision.upper()}",
         "ScholarshipApplication",
         str(app.id),
-        f"Folio: {app.folio}, Dictaminó: {user.name}, Comentario: {payload.committee_notes}",
+        f"Folio: {app.folio}, Dictaminó: {user.name}, Monto asignado: {getattr(app, 'assigned_amount', None)}, Comentario: {payload.committee_notes}",
         request.client.host if request.client else "127.0.0.1",
     )
     db.commit()
@@ -751,15 +890,35 @@ async def upload_document(
     if user.role != "estudiante" or app.user_id != user.id:
         raise HTTPException(403, "No puedes subir documentos a esta solicitud.")
 
+    if app.status not in ("recibida", "revision"):
+        raise HTTPException(409, "El expediente ya fue dictaminado y no permite modificar documentación.")
+
     valid_kinds = {d["id"] for d in DOCUMENTOS}
     if kind not in valid_kinds:
         raise HTTPException(422, "Tipo de documento no válido.")
 
+    existing = db.scalar(
+        select(ScholarshipDocument).where(
+            ScholarshipDocument.application_id == app.id,
+            ScholarshipDocument.kind == kind,
+        )
+    )
+    if existing:
+        if not (existing.status == "rechazado" and bool(getattr(app, "allow_doc_edit", False))):
+            raise HTTPException(
+                403,
+                "Solo puedes modificar documentación cuando tiene observaciones negativas y autorización de la responsable de Becas.",
+            )
+    elif app.status == "revision" and not bool(getattr(app, "allow_doc_edit", False)):
+        raise HTTPException(
+            403,
+            "La responsable de Becas debe autorizar la carga adicional de documentos durante la revisión.",
+        )
+
     content = await file.read()
-    max_bytes = (1 * 1024 * 1024) if kind == "no_adeudo" else (10 * 1024 * 1024)
+    max_bytes = 10 * 1024 * 1024
     if len(content) > max_bytes:
-        limit_txt = "1 MB" if kind == "no_adeudo" else "10 MB"
-        raise HTTPException(413, f"El archivo supera el límite permitido de {limit_txt}.")
+        raise HTTPException(413, "El archivo supera el límite permitido de 10 MB.")
 
     allowed_mimes = ["application/pdf", "application/x-pdf", "application/octet-stream"]
     if not (file.filename.lower().endswith(".pdf") or file.content_type in allowed_mimes):
@@ -772,19 +931,31 @@ async def upload_document(
     upload_path = DATA_DIR / "uploads" / stored_name
     upload_path.write_bytes(content)
 
-    existing = db.scalar(
-        select(ScholarshipDocument).where(
-            ScholarshipDocument.application_id == app.id,
-            ScholarshipDocument.kind == kind,
-        )
-    )
     if existing:
         existing.name = file.filename
         existing.stored_name = stored_name
         existing.mime = file.content_type
         existing.size = len(content)
         existing.status = "recibido"
+        existing.note = ""
         existing.created_at = now()
+        db.flush()
+        remaining_rejected = db.scalar(
+            select(func.count(ScholarshipDocument.id)).where(
+                ScholarshipDocument.application_id == app.id,
+                ScholarshipDocument.status == "rechazado",
+            )
+        ) or 0
+        if remaining_rejected == 0:
+            app.allow_doc_edit = False
+        for oid in becas_officer_ids(db):
+            db.add(
+                Notification(
+                    user_id=oid,
+                    message=f"El estudiante corrigió el documento observado ({kind}) del folio {app.folio}.",
+                    target_path=f"/becas/dictamen",
+                )
+            )
     else:
         doc = ScholarshipDocument(
             application_id=app.id,
@@ -807,6 +978,7 @@ async def upload_document(
 class ReviewDocumentPayload(BaseModel):
     status: Literal["validado", "rechazado"]
     note: str = PydField(default="", max_length=2000)
+    allow_doc_edit: bool = True
     version: int = PydField(ge=1)
 
 
@@ -815,6 +987,7 @@ def review_document(
     app_id: int,
     doc_id: str,
     payload: ReviewDocumentPayload,
+    tasks: BackgroundTasks,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -836,13 +1009,92 @@ def review_document(
 
     doc.status = payload.status
     doc.note = payload.note
+    if payload.status == "rechazado":
+        if app.status == "recibida":
+            app.status = "revision"
+        app.allow_doc_edit = bool(payload.allow_doc_edit)
+        applicant = db.get(User, app.user_id)
+        doc_label = next((d["name"] for d in DOCUMENTOS if d["id"] == doc.kind), doc.kind)
+        auth_txt = " Edición autorizada para corregir el archivo." if app.allow_doc_edit else ""
+        db.add(
+            Notification(
+                user_id=app.user_id,
+                message=f"Observación en documento '{doc_label}' de tu solicitud {app.folio}: {payload.note}.{auth_txt}",
+                target_path=f"/becas/solicitud/{app.id}",
+            )
+        )
+        if applicant and applicant.email:
+            subj, body = build_doc_observation_email(
+                student_name=applicant.name,
+                folio=app.folio or f"BEC-{app.id}",
+                doc_name=doc_label,
+                observation=payload.note,
+                authorized=bool(app.allow_doc_edit),
+            )
+            tasks.add_task(send_becas_email, applicant.email, subj, body)
+    else:
+        db.flush()
+        remaining_rejected = db.scalar(
+            select(func.count(ScholarshipDocument.id)).where(
+                ScholarshipDocument.application_id == app.id,
+                ScholarshipDocument.status == "rechazado",
+                ScholarshipDocument.id != doc.id,
+            )
+        ) or 0
+        if remaining_rejected == 0:
+            app.allow_doc_edit = False
+
     if hasattr(app, "version"):
         app.version = current_version + 1
     app.updated_at = now()
 
-    audit_becas(db, user, f"Documento {payload.status}: {doc.kind}", "ScholarshipApplication", str(app.id))
+    audit_becas(db, user, f"Documento {payload.status}: {doc.kind}", "ScholarshipApplication", str(app.id), payload.note)
     db.commit()
-    return {"version": getattr(app, "version", 1), "message": "Revisión guardada."}
+    return {
+        "version": getattr(app, "version", 1),
+        "allow_doc_edit": bool(app.allow_doc_edit),
+        "message": "Revisión guardada.",
+    }
+
+
+class AuthorizeDocEditPayload(BaseModel):
+    allow_doc_edit: bool
+
+
+@router.post("/solicitudes/{app_id}/documentos/autorizar-edicion")
+def authorize_doc_edit(
+    app_id: int,
+    payload: AuthorizeDocEditPayload,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Permite o revoca explícitamente la edición de documentos observados por parte del estudiante."""
+    require_role(user, "evaluador", "administrador", "escolares")
+    app = db.get(ScholarshipApplication, app_id)
+    if not app:
+        raise HTTPException(404, "Solicitud no encontrada.")
+    if app.status not in ("recibida", "revision"):
+        raise HTTPException(409, "No se puede habilitar edición de documentos en un expediente cerrado.")
+    if payload.allow_doc_edit:
+        rejected_count = db.scalar(
+            select(func.count(ScholarshipDocument.id)).where(
+                ScholarshipDocument.application_id == app.id,
+                ScholarshipDocument.status == "rechazado",
+            )
+        ) or 0
+        if rejected_count == 0:
+            raise HTTPException(400, "Solo se puede autorizar edición si existe al menos un documento con observación negativa.")
+    app.allow_doc_edit = payload.allow_doc_edit
+    app.updated_at = now()
+    audit_becas(
+        db,
+        user,
+        f"Edición de documentos {'autorizada' if payload.allow_doc_edit else 'bloqueada'}: {app.folio}",
+        "ScholarshipApplication",
+        str(app.id),
+    )
+    db.commit()
+    return {"allow_doc_edit": app.allow_doc_edit, "message": "Permiso de edición actualizado."}
 
 
 @router.get("/solicitudes/{app_id}/documentos/{doc_id}")
@@ -855,8 +1107,11 @@ def download_document(
     app = db.get(ScholarshipApplication, app_id)
     if not app:
         raise HTTPException(404, "Solicitud no encontrada.")
-    if user.role == "estudiante" and app.user_id != user.id:
-        raise HTTPException(403, "No tienes permiso para descargar este documento.")
+    if user.role == "estudiante":
+        if app.user_id != user.id:
+            raise HTTPException(403, "No tienes permiso para descargar este documento.")
+    else:
+        require_role(user, "administrador", "evaluador", "escolares")
 
     doc = db.get(ScholarshipDocument, doc_id)
     if not doc or doc.application_id != app.id:
@@ -978,22 +1233,29 @@ def list_payment_order_candidates(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Datos mínimos de solicitudes aprobadas para registrar órdenes internas."""
+    """Lista de aceptados con porcentaje a cubrir y monto asignado por Becas para Tesorería."""
     require_role(user, "tesoreria")
     rows = db.execute(
         select(ScholarshipApplication, ScholarshipCall, User)
         .join(ScholarshipCall, ScholarshipApplication.call_id == ScholarshipCall.id)
         .join(User, ScholarshipApplication.user_id == User.id)
-        .where(ScholarshipApplication.status == "aprobada")
+        .where(ScholarshipApplication.status.in_(("aprobada", "renovada")))
         .order_by(ScholarshipApplication.folio)
     ).all()
     return [
         {
             "id": app.id,
             "folio": app.folio,
-            "applicant": {"name": student.name},
+            "applicant": {"name": student.name, "email": student.email},
+            "major": app.major,
+            "academic_term": app.academic_term,
             "call_title": call.title,
+            "modalidad": call.modalidad,
+            "periodo_actual": getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026",
+            "fecha_reinscripcion": getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") or "lunes 31 de agosto de 2026",
+            "discount_percentage": app.discount_percentage,
             "student_percentage": app.student_percentage,
+            "assigned_amount": getattr(app, "assigned_amount", None),
         }
         for app, call, student in rows
     ]
@@ -1027,18 +1289,21 @@ def list_payment_orders(
             "call_title": call.title,
             "student_name": student.name if user.role != "auditor" else None,
             "amount": order.amount,
+            "assigned_amount": getattr(app, "assigned_amount", None),
             "cuota_base": order.cuota_base if order.cuota_base is not None else order.amount,
             "discount_percentage": order.discount_percentage,
             "student_percentage": order.student_percentage if order.student_percentage is not None else app.student_percentage,
             "period": order.period,
             "scheduled_date": order.scheduled_date.isoformat(),
             "status": order.status,
-            "reference": order.reference if user.role in ("estudiante", "tesoreria") else order.folio_orden,
+            "reference": order.reference if user.role in ("estudiante", "tesoreria", "evaluador", "escolares") else order.folio_orden,
             "paid_at": order.paid_at.isoformat() if order.paid_at else None,
             "bank_name": (order.bank_name or app.bank_name) if user.role != "auditor" else None,
             "bank_clabe": (order.bank_clabe or app.bank_clabe) if user.role == "tesoreria" else None,
             "batch_folio": order.batch_folio if user.role in ("estudiante", "tesoreria") else None,
             "dispersed_at": order.dispersed_at.isoformat() if order.dispersed_at else None,
+            "order_file_name": getattr(order, "order_file_name", None),
+            "has_order_file": bool(getattr(order, "order_stored_name", None)),
         }
         for order, app, call, student in rows
     ]
@@ -1050,16 +1315,18 @@ class GeneratePaymentOrderPayload(BaseModel):
     scheduled_date: datetime
     cuota_base: float = PydField(gt=0)
     student_percentage: float | None = PydField(default=None, ge=0, le=100)
+    external_folio: str | None = PydField(default=None, max_length=100)
 
 
 @router.post("/ordenes-cobro/generar")
 def generate_payment_order(
     payload: GeneratePaymentOrderPayload,
     request: Request,
+    tasks: BackgroundTasks,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Tesorería registra una orden interna; no crea referencias de pago externas."""
+    """Tesorería registra una orden interna generada desde el portal externo y notifica con copia a Becas."""
     require_role(user, "tesoreria")
     app = db.get(ScholarshipApplication, payload.application_id)
     if not app:
@@ -1085,6 +1352,7 @@ def generate_payment_order(
     pct_beca = round(100.0 - pct_pago, 1)
     cuota_base = payload.cuota_base
     monto_a_pagar = round(cuota_base * (pct_pago / 100.0), 2)
+    ref_val = payload.external_folio.strip() if payload.external_folio and payload.external_folio.strip() else folio_orden
 
     order = ScholarshipPaymentOrder(
         application_id=app.id,
@@ -1096,44 +1364,183 @@ def generate_payment_order(
         period=payload.period,
         scheduled_date=sched_dt,
         status="programada",
-        reference=folio_orden,
+        reference=ref_val,
         puebla_reference=None,
         puebla_url=None,
         bank_name=app.bank_name,
         bank_clabe=app.bank_clabe,
     )
     db.add(order)
+    db.flush()
 
     db.add(
         Notification(
             user_id=app.user_id,
             message=(
-                f"Tesorería registró una orden interna ({folio_orden}) por ${monto_a_pagar:,.2f} MXN "
-                f"(aportación del {pct_pago:.1f}%). Consulta las instrucciones de pago con Tesorería."
+                f"Tesorería registró tu orden ({folio_orden}) por ${monto_a_pagar:,.2f} MXN "
+                f"(aportación del {pct_pago:.1f}%). Consulta tu orden en Órdenes de cobro."
             ),
             target_path="/becas/ordenes-cobro",
         )
     )
+
+    # Copia de notificación para la responsable de Becas
+    for oid in becas_officer_ids(db):
+        db.add(
+            Notification(
+                user_id=oid,
+                message=f"Copia de Tesorería: orden {folio_orden} emitida para folio {app.folio} por ${monto_a_pagar:,.2f} MXN.",
+                target_path="/becas/ordenes-cobro",
+            )
+        )
+
+    applicant = db.get(User, app.user_id)
+    call = db.get(ScholarshipCall, app.call_id)
+    if applicant and applicant.email:
+        fecha_re = getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") if call else "lunes 31 de agosto de 2026"
+        subj, body = build_payment_order_email(
+            student_name=applicant.name,
+            folio=app.folio or f"BEC-{app.id}",
+            folio_orden=folio_orden,
+            periodo=payload.period,
+            amount=monto_a_pagar,
+            fecha_reinscripcion=fecha_re,
+            has_attachment=False,
+        )
+        tasks.add_task(send_becas_email, applicant.email, subj, body, cc_emails=becas_officer_emails(db))
 
     audit_becas(
         db,
         user,
         f"Orden de pago emitida por Tesorería: {folio_orden}",
         "ScholarshipPaymentOrder",
-        str(app.id),
-        f"Monto programado: ${monto_a_pagar:,.2f} (% a pagar: {pct_pago}%).",
+        str(order.id),
+        f"Folio beca: {app.folio}, Monto: ${monto_a_pagar:,.2f} (% a pagar: {pct_pago}%).",
         request.client.host if request.client else "127.0.0.1",
     )
     db.commit()
 
     return {
-        "message": "Orden de pago emitida con éxito.",
+        "id": order.id,
+        "message": "Orden de pago emitida con éxito y notificada con copia a Becas.",
         "folio_orden": folio_orden,
         "amount": monto_a_pagar,
         "student_percentage": pct_pago,
         "discount_percentage": pct_beca,
-        "reference": folio_orden,
+        "reference": ref_val,
     }
+
+
+@router.post("/ordenes-cobro/{order_id}/archivo")
+async def upload_payment_order_pdf(
+    order_id: int,
+    request: Request,
+    tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Tesorería adjunta el archivo PDF de la orden generada y lo envía por correo al alumno con copia a Becas."""
+    require_role(user, "tesoreria")
+    order = db.get(ScholarshipPaymentOrder, order_id)
+    if not order:
+        raise HTTPException(404, "Orden de cobro no encontrada.")
+
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(413, "El archivo PDF supera el límite de 10 MB.")
+    allowed_mimes = ["application/pdf", "application/x-pdf", "application/octet-stream"]
+    if not (file.filename.lower().endswith(".pdf") or file.content_type in allowed_mimes):
+        raise HTTPException(400, "Solo se permite adjuntar archivos en formato PDF.")
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(422, "El archivo PDF está dañado o no es válido.")
+
+    stored_name = f"orden-{uid()}.pdf"
+    upload_path = DATA_DIR / "uploads" / stored_name
+    upload_path.write_bytes(content)
+
+    order.order_file_name = file.filename
+    order.order_stored_name = stored_name
+    order.order_mime = file.content_type or "application/pdf"
+
+    app = db.get(ScholarshipApplication, order.application_id)
+    if app:
+        db.add(
+            Notification(
+                user_id=app.user_id,
+                message=f"Tesorería adjuntó el archivo PDF de tu orden de pago ({order.folio_orden}). Ya puedes descargarlo desde Órdenes de cobro.",
+                target_path="/becas/ordenes-cobro",
+            )
+        )
+        for oid in becas_officer_ids(db):
+            db.add(
+                Notification(
+                    user_id=oid,
+                    message=f"Copia de Tesorería: se adjuntó y envió el PDF de la orden {order.folio_orden} ({app.folio}).",
+                    target_path="/becas/ordenes-cobro",
+                )
+            )
+        applicant = db.get(User, app.user_id)
+        call = db.get(ScholarshipCall, app.call_id)
+        if applicant and applicant.email:
+            fecha_re = getattr(call, "fecha_reinscripcion", "lunes 31 de agosto de 2026") if call else "lunes 31 de agosto de 2026"
+            subj, body = build_payment_order_email(
+                student_name=applicant.name,
+                folio=app.folio or f"BEC-{app.id}",
+                folio_orden=order.folio_orden,
+                periodo=order.period,
+                amount=float(order.amount),
+                fecha_reinscripcion=fecha_re,
+                has_attachment=True,
+            )
+            tasks.add_task(
+                send_becas_email,
+                applicant.email,
+                subj,
+                body,
+                cc_emails=becas_officer_emails(db),
+                attachment_path=upload_path,
+                attachment_name=file.filename,
+            )
+
+    audit_becas(
+        db,
+        user,
+        f"PDF de orden adjuntado y enviado: {order.folio_orden}",
+        "ScholarshipPaymentOrder",
+        str(order.id),
+        f"Archivo: {file.filename}",
+        request.client.host if request.client else "127.0.0.1",
+    )
+    db.commit()
+    return {"message": "Archivo PDF de orden adjuntado y enviado al estudiante con copia a Becas.", "filename": file.filename}
+
+
+@router.get("/ordenes-cobro/{order_id}/archivo")
+def download_payment_order_pdf(
+    order_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    order = db.get(ScholarshipPaymentOrder, order_id)
+    if not order or not getattr(order, "order_stored_name", None):
+        raise HTTPException(404, "La orden no cuenta con archivo PDF adjunto.")
+    app = db.get(ScholarshipApplication, order.application_id)
+    if user.role == "estudiante":
+        if not app or app.user_id != user.id:
+            raise HTTPException(403, "No tienes permiso para descargar esta orden.")
+    else:
+        require_role(user, "tesoreria", "administrador", "evaluador", "escolares")
+
+    file_path = DATA_DIR / "uploads" / order.order_stored_name
+    if not file_path.exists():
+        raise HTTPException(404, "El archivo PDF de la orden no se encuentra en el servidor.")
+
+    return FileResponse(
+        file_path,
+        filename=order.order_file_name or f"{order.folio_orden}.pdf",
+        media_type=order.order_mime or "application/pdf",
+    )
 
 
 class PaymentVerificationPayload(BaseModel):
@@ -1414,9 +1821,11 @@ def get_dashboard_stats(
     received_apps = db.scalar(select(func.count(ScholarshipApplication.id)).where(ScholarshipApplication.status == "recibida")) or 0
 
     # Total committed funds from approved scholarships
-    stmt_funds = select(func.sum(ScholarshipCall.amount)).select_from(ScholarshipApplication).join(
+    stmt_funds = select(
+        func.sum(func.coalesce(ScholarshipApplication.assigned_amount, ScholarshipCall.amount))
+    ).select_from(ScholarshipApplication).join(
         ScholarshipCall, ScholarshipApplication.call_id == ScholarshipCall.id
-    ).where(ScholarshipApplication.status == "aprobada")
+    ).where(ScholarshipApplication.status.in_(("aprobada", "renovada", "concluida")))
     total_committed_funds = db.scalar(stmt_funds) or 0.0
 
     # Applications by modality
@@ -1470,7 +1879,11 @@ def get_beneficiaries_padron(
             "call_code": call.code,
             "call_title": call.title,
             "modalidad": call.modalidad,
-            "amount": call.amount,
+            "periodo_actual": getattr(call, "periodo_actual", "septiembre - diciembre 2026") or "septiembre - diciembre 2026",
+            "amount": app.assigned_amount if getattr(app, "assigned_amount", None) is not None else call.amount,
+            "assigned_amount": getattr(app, "assigned_amount", None),
+            "discount_percentage": app.discount_percentage,
+            "student_percentage": app.student_percentage,
             "status": app.status,
             "has_bank_clabe": bool(app.bank_clabe),
             "bank_name": app.bank_name or "Pendiente de captura",
@@ -1505,7 +1918,9 @@ def export_scholarships_csv(
         "Cuatrimestre",
         "Promedio",
         "Puntaje_Vulnerabilidad",
-        "Monto_Beca",
+        "Porcentaje_Beca",
+        "Porcentaje_A_Pagar",
+        "Monto_Asignado_Pagar",
         "Estado",
         "Fecha_Registro",
     ])
@@ -1522,7 +1937,9 @@ def export_scholarships_csv(
             app.academic_term,
             app.gpa if user.role != "auditor" else "",
             app.socioeconomic_score if user.role != "auditor" else "",
-            call.amount,
+            app.discount_percentage if app.discount_percentage is not None else "",
+            app.student_percentage if app.student_percentage is not None else "",
+            app.assigned_amount if getattr(app, "assigned_amount", None) is not None else call.amount,
             ESTADOS.get(app.status, app.status),
             app.created_at.strftime("%Y-%m-%d %H:%M"),
         ])
@@ -1541,7 +1958,7 @@ def get_audit_logs(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    require_role(user, "administrador", "auditor", "escolares")
+    require_role(user, "administrador", "auditor", "escolares", "evaluador")
     stmt = select(ScholarshipAuditLog, User).join(
         User, ScholarshipAuditLog.user_id == User.id
     ).order_by(desc(ScholarshipAuditLog.created_at)).limit(100)
@@ -1583,7 +2000,7 @@ def update_bank_data(
     app = db.get(ScholarshipApplication, app_id)
     if not app:
         raise HTTPException(404, "Solicitud no encontrada.")
-    if user.role == "estudiante" and app.user_id != user.id:
+    if user.role != "estudiante" or app.user_id != user.id:
         raise HTTPException(403, "No puedes modificar esta solicitud.")
 
     clabe_check = validate_clabe(payload.bank_clabe)
@@ -1845,8 +2262,11 @@ def get_anexo1_protesta(
     app = db.get(ScholarshipApplication, app_id)
     if not app:
         raise HTTPException(404, "Solicitud no encontrada.")
-    if user.role == "estudiante" and app.user_id != user.id:
-        raise HTTPException(403, "No puedes consultar datos de otro estudiante.")
+    if user.role == "estudiante":
+        if app.user_id != user.id:
+            raise HTTPException(403, "No puedes consultar datos de otro estudiante.")
+    else:
+        require_role(user, "administrador", "evaluador", "escolares")
 
     applicant = db.get(User, app.user_id)
     call = db.get(ScholarshipCall, app.call_id)

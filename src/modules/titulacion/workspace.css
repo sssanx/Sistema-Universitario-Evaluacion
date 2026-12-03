@@ -1,0 +1,21 @@
+.doc-description .payment-review-note {
+  color: var(--ink);
+}
+
+.validation-pending {
+  margin-top: 14px;
+  border-left: 2px solid var(--gold);
+  padding-left: 12px;
+}
+
+.validation-pending ul {
+  margin: 6px 0;
+  padding-left: 18px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.validation-pending p {
+  max-width: none;
+}

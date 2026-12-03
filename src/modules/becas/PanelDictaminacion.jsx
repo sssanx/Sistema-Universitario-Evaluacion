@@ -30,9 +30,20 @@ export default function PanelDictaminacion() {
   const [committeeNotes, setCommitteeNotes] = useState("");
   const [score, setScore] = useState("80");
   const [studentPercentage, setStudentPercentage] = useState("53");
+  const [assignedAmount, setAssignedAmount] = useState("");
+  const [verifiedKardex, setVerifiedKardex] = useState(true);
+  const [sendEmailOnDictamen, setSendEmailOnDictamen] = useState(true);
   const [savingDictamen, setSavingDictamen] = useState(false);
   const [dictamenSuccess, setDictamenSuccess] = useState("");
   const [dictamenError, setDictamenError] = useState("");
+
+  // Document review state
+  const [observingDocId, setObservingDocId] = useState(null);
+  const [docNote, setDocNote] = useState("");
+  const [authorizeDocEditOnReject, setAuthorizeDocEditOnReject] = useState(true);
+  const [docReviewBusy, setDocReviewBusy] = useState(false);
+  const [docReviewMsg, setDocReviewMsg] = useState("");
+  const [docReviewErr, setDocReviewErr] = useState("");
 
   // Acta formal state
   const [dictamenSession, setDictamenSession] = useState("");
@@ -162,6 +173,50 @@ export default function PanelDictaminacion() {
     }
   }
 
+  async function handleDocumentReview(docId, statusVal, noteVal = "", allowEdit = false) {
+    if (!appDetail) return;
+    setDocReviewBusy(true);
+    setDocReviewMsg("");
+    setDocReviewErr("");
+    try {
+      await api(`/becas/solicitudes/${selectedAppId}/documentos/${docId}/revision`, {
+        method: "POST",
+        body: {
+          status: statusVal,
+          note: noteVal,
+          allow_doc_edit: statusVal === "rechazado" ? allowEdit : false,
+          version: appDetail.version,
+        },
+      });
+      setObservingDocId(null);
+      setDocNote("");
+      setDocReviewMsg(
+        statusVal === "validado"
+          ? "Documento validado correctamente."
+          : `Observación negativa guardada${allowEdit ? " y edición autorizada para el estudiante (correo enviado)" : ""}.`
+      );
+      refreshDetail();
+      refreshApps();
+    } catch (err) {
+      setDocReviewErr(err.message);
+    } finally {
+      setDocReviewBusy(false);
+    }
+  }
+
+  async function handleToggleDocEdit(enable) {
+    try {
+      await api(`/becas/solicitudes/${selectedAppId}/documentos/autorizar-edicion`, {
+        method: "POST",
+        body: { allow_doc_edit: enable },
+      });
+      setDocReviewMsg(enable ? "Edición de documentos observados autorizada." : "Edición de documentos bloqueada.");
+      refreshDetail();
+    } catch (err) {
+      setDocReviewErr(err.message);
+    }
+  }
+
   async function handleDictamenSubmit(e) {
     e.preventDefault();
     setSavingDictamen(true);
@@ -176,6 +231,10 @@ export default function PanelDictaminacion() {
           committee_notes: committeeNotes,
           score: parseFloat(score) || undefined,
           student_percentage: decision === "aprobada" ? parseFloat(studentPercentage) : undefined,
+          assigned_amount: decision === "aprobada" && assignedAmount !== "" ? parseFloat(assignedAmount) : undefined,
+          verified_kardex: decision === "aprobada" ? verifiedKardex : false,
+          send_email: sendEmailOnDictamen && (decision === "aprobada" || decision === "rechazada"),
+          version: appDetail?.version,
         },
       });
       setDictamenSuccess("Dictamen emitido y guardado exitosamente.");
@@ -316,6 +375,12 @@ export default function PanelDictaminacion() {
                         setSelectedAppId(app.id);
                         setCommitteeNotes(app.committee_notes || "");
                         setDecision(app.status === "recibida" ? "aprobada" : app.status);
+                        setStudentPercentage(app.student_percentage != null ? String(app.student_percentage) : "53");
+                        setAssignedAmount(app.assigned_amount != null ? String(app.assigned_amount) : "");
+                        setObservingDocId(null);
+                        setDocNote("");
+                        setDocReviewMsg("");
+                        setDocReviewErr("");
                         setDictamenSuccess("");
                         setDictamenError("");
                       }}
@@ -382,11 +447,27 @@ export default function PanelDictaminacion() {
 
               {/* Documentos probatorios del aspirante */}
               <div>
-                <h4 style={{ margin: "0 0 8px 0" }}>Documentos adjuntos al expediente:</h4>
-                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                  <h4 style={{ margin: 0 }}>Documentos adjuntos al expediente:</h4>
+                  {appDetail.documents.some((d) => d.status === "rechazado") && (
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      style={{ fontSize: "0.75rem", padding: "4px 10px" }}
+                      onClick={() => handleToggleDocEdit(!appDetail.allow_doc_edit)}
+                    >
+                      {appDetail.allow_doc_edit ? "Bloquear edición al estudiante" : "Autorizar edición al estudiante"}
+                    </button>
+                  )}
+                </div>
+                {docReviewMsg && <div className="alert success" style={{ marginBottom: "8px" }}>{docReviewMsg}</div>}
+                {docReviewErr && <Alert>{docReviewErr}</Alert>}
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   {appDetail.documents.length === 0 && (
                     <p style={{ color: "var(--muted)", fontSize: "0.875rem" }}>
-                      El aspirante no ha subido comprobantes aún.
+                      {appDetail.call.modalidad === "academica"
+                        ? "Beca Académica: no requiere archivo de kárdex ni no adeudo; valida el promedio directamente en el sistema escolar."
+                        : "El aspirante no ha subido comprobantes aún."}
                     </p>
                   )}
                   {appDetail.documents.map((d) => (
@@ -394,26 +475,108 @@ export default function PanelDictaminacion() {
                       key={d.id}
                       style={{
                         display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        padding: "8px 12px",
+                        flexDirection: "column",
+                        gap: "8px",
+                        padding: "10px 12px",
                         border: "1px solid var(--line)",
                         borderRadius: "var(--radius)",
+                        background: d.status === "rechazado" ? "#fef2f2" : d.status === "validado" ? "#f0fdf4" : "var(--surface)",
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <FileText size={16} color="var(--brand)" />
-                        <span style={{ fontSize: "0.875rem", fontWeight: "600" }}>{d.name}</span>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <FileText size={16} color="var(--brand)" />
+                          <div>
+                            <span style={{ fontSize: "0.875rem", fontWeight: "600" }}>{d.name}</span>
+                            <span
+                              className={`badge ${d.status === "validado" ? "badge-validado" : d.status === "rechazado" ? "badge-rechazado" : "badge-revision"}`}
+                              style={{ marginLeft: "8px", fontSize: "0.6875rem" }}
+                            >
+                              {d.status === "validado" ? "Validado" : d.status === "rechazado" ? "Observación negativa" : "Recibido"}
+                            </span>
+                            {d.note && (
+                              <small style={{ display: "block", color: "#991b1b", marginTop: "2px" }}>
+                                Observación: {d.note}
+                              </small>
+                            )}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          <a
+                            href={`/api/v1/becas/solicitudes/${appDetail.id}/documentos/${d.id}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="button button-secondary"
+                            style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                          >
+                            Ver PDF
+                          </a>
+                          {["recibida", "revision"].includes(appDetail.status) && d.status !== "validado" && (
+                            <button
+                              type="button"
+                              className="button button-primary"
+                              style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                              disabled={docReviewBusy}
+                              onClick={() => handleDocumentReview(d.id, "validado", "")}
+                            >
+                              <CheckCircle size={12} /> Validar
+                            </button>
+                          )}
+                          {["recibida", "revision"].includes(appDetail.status) && (
+                            <button
+                              type="button"
+                              className="button button-secondary"
+                              style={{ padding: "4px 8px", fontSize: "0.75rem", color: "#b91c1c" }}
+                              disabled={docReviewBusy}
+                              onClick={() => {
+                                setObservingDocId(observingDocId === d.id ? null : d.id);
+                                setDocNote(d.note || "");
+                                setAuthorizeDocEditOnReject(true);
+                              }}
+                            >
+                              <XCircle size={12} /> Observar / Rechazar
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <a
-                        href={`/api/v1/becas/solicitudes/${appDetail.id}/documentos/${d.id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="button button-secondary"
-                        style={{ padding: "4px 8px", fontSize: "0.75rem" }}
-                      >
-                        Revisar archivo
-                      </a>
+
+                      {observingDocId === d.id && (
+                        <div style={{ borderTop: "1px dashed var(--line)", paddingTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                          <Field
+                            label="Observación negativa para el estudiante *"
+                            placeholder="Ej. Archivo dañado o ilegible, vuelve a adjuntar el documento completo…"
+                            value={docNote}
+                            onChange={(e) => setDocNote(e.target.value)}
+                          />
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.8125rem", cursor: "pointer" }}>
+                            <input
+                              type="checkbox"
+                              checked={authorizeDocEditOnReject}
+                              onChange={(e) => setAuthorizeDocEditOnReject(e.target.checked)}
+                            />
+                            Autorizar al estudiante modificar/reemplazar este documento desde su portal
+                          </label>
+                          <div style={{ display: "flex", justifyContent: "flex-end", gap: "6px" }}>
+                            <button
+                              type="button"
+                              className="button button-secondary"
+                              style={{ fontSize: "0.75rem" }}
+                              onClick={() => setObservingDocId(null)}
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-primary"
+                              style={{ fontSize: "0.75rem" }}
+                              disabled={docReviewBusy || !docNote.trim()}
+                              onClick={() => handleDocumentReview(d.id, "rechazado", docNote.trim(), authorizeDocEditOnReject)}
+                            >
+                              Guardar observación y notificar
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -544,7 +707,7 @@ export default function PanelDictaminacion() {
                       gap: "8px",
                     }}
                   >
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px" }}>
                       <Field
                         label="Porcentaje que pagará el estudiante (%) *"
                         type="number"
@@ -554,20 +717,53 @@ export default function PanelDictaminacion() {
                         required
                         value={studentPercentage}
                         onChange={(e) => setStudentPercentage(e.target.value)}
-                        hint="Ej. 53% o 65% según necesidad económica."
+                        hint="0% si es exención del 100%, o ej. 50%, 35%, etc."
+                      />
+                      <Field
+                        label="Monto final asignado a pagar ($ MXN) *"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        required
+                        value={assignedAmount}
+                        onChange={(e) => setAssignedAmount(e.target.value)}
+                        placeholder="Ej. 925.00"
+                        hint="Monto calculado para compartir a Tesorería."
                       />
                       <div>
-                        <small style={{ color: "var(--muted)" }}>Beca institucional asignada</small>
+                        <small style={{ color: "var(--muted)" }}>Condonación otorgada</small>
                         <p style={{ margin: "6px 0 0 0", fontSize: "1.25rem", fontWeight: "700", color: "var(--green)" }}>
                           {100 - (parseFloat(studentPercentage) || 0)}% de Beca
                         </p>
-                        <small style={{ color: "var(--muted)" }}>Descuento sobre cuota ordinaria</small>
+                        <small style={{ color: "var(--muted)" }}>
+                          {100 - (parseFloat(studentPercentage) || 0) >= 100
+                            ? "Exención 100% (solo seguro escolar)"
+                            : "Aplica sobre cuota escolar"}
+                        </small>
                       </div>
                     </div>
-                    <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--ink)" }}>
-                      💡 De una cuota de <strong>$1,850.00 MXN</strong>, el estudiante pagará <strong>${((1850 * (parseFloat(studentPercentage) || 0)) / 100).toFixed(2)} MXN</strong> con referencia generada por Tesorería para <em>Pagos en Línea del Gobierno de Puebla</em>.
-                    </p>
+                    {appDetail.documents.length === 0 && (
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.8125rem", marginTop: "6px", cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={verifiedKardex}
+                          onChange={(e) => setVerifiedKardex(e.target.checked)}
+                        />
+                        Confirmo haber verificado el promedio / kárdex del estudiante directamente en sistema escolar.
+                      </label>
+                    )}
                   </div>
+                )}
+
+                {(decision === "aprobada" || decision === "rechazada") && (
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.8125rem", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={sendEmailOnDictamen}
+                      onChange={(e) => setSendEmailOnDictamen(e.target.checked)}
+                    />
+                    Enviar correo electrónico institucional predeterminado al estudiante al guardar este dictamen.
+                  </label>
                 )}
 
                 <Field

@@ -191,3 +191,11 @@ Pendiente de definición con las áreas: responsables definitivos, procedimiento
 ## Registro CR-016 · Anatomía del azor de bienvenida
 
 27 de noviembre de 2026. El líder proporciona seis fotografías de un azor y solicita acercar el ave animada a su anatomía, conservando el tipo de dibujo, la composición y la animación existentes. Se redibuja únicamente `src/modules/auth/Goshawk.jsx`: cabeza gris oscura con ceja clara y ojo ámbar, pico curvo, pecho barrado, alas con plumas diferenciadas y cola transversalmente bandada. Se reutilizan los tokens de color y la clase `scene-azor`; no cambian el movimiento, el control del footer, la escena de documentos, la marca ni las tareas de la aplicación. Las fotografías permanecen como referencias de la conversación, fuera de Git. Esta revisión visual no equivale a aprobación de una mascota institucional.
+
+## Seguimiento TIT-09 y TIT-11 · Pago pendiente en Escolares
+
+3 de diciembre de 2026. El líder reporta que, al intentar validar un expediente desde Escolares, falta el comprobante de pago y no aparece un botón para dictaminarlo. La regla vigente reserva el dictamen del pago a Tesorería. La pantalla de Escolares ahora nombra el área responsable, ofrece una descarga visible del comprobante para consulta y muestra los requisitos pendientes antes de habilitar «Validar expediente». El servidor mantiene la comprobación de permisos y de los siete dictámenes y la liberación de Vinculación. El caso local revisado tenía seis documentos validados, pago recibido sin dictamen y Vinculación liberada; no se alteraron esos registros.
+
+## Seguimiento BEC-11 y BEC-13 · Acceso a expediente y datos bancarios
+
+3 de diciembre de 2026. La revisión integral posterior al pull detectó que la descarga de documentos y la consulta del Anexo 1 aceptaban roles ajenos a Becas, y que la actualización de datos bancarios permitía cuentas distintas del estudiante titular. Se alinean las lecturas con el acceso ya establecido para el expediente (titular, Administración, Comité y Escolares); la captura de CLABE queda exclusivamente en el estudiante titular. No se cambian los datos existentes ni los roles institucionales.

@@ -10,27 +10,29 @@ import {
   MutationState,
   useMutation,
   Status,
-  money,
 } from "../../shared/Work";
-import { MODALIDADES, DOCUMENTOS_BECA } from "../../../shared/becas";
+import { MODALIDADES } from "../../../shared/becas";
 import FormularioSolicitudUTO from "./FormularioSolicitudUTO";
 
 export default function Calls() {
   const { user } = useAuth();
   const state = useAsync(() => api("/becas/convocatorias"), []);
-  const [search, setSearch] = useState(""),
-    [modality, setModality] = useState(""),
+  const myAppsState = useAsync(
+    () => (user.role === "estudiante" ? api("/becas/solicitudes") : Promise.resolve([])),
+    [user.role],
+  );
+  const [modality, setModality] = useState(""),
     [selected, setSelected] = useState(null),
     [applying, setApplying] = useState(null),
     [createdApp, setCreatedApp] = useState(null),
     [viewingResults, setViewingResults] = useState(null);
   const mutation = useMutation();
+  const existingForPeriod = (call) =>
+    (myAppsState.data || []).find(
+      (a) => (a.periodo_actual || "septiembre - diciembre 2026") === (call?.periodo_actual || "septiembre - diciembre 2026"),
+    );
   const rows = (state.data || []).filter(
-    (c) =>
-      (!modality || c.modalidad === modality) &&
-      `${c.title} ${c.code} ${c.description}`
-        .toLocaleLowerCase()
-        .includes(search.toLocaleLowerCase()),
+    (c) => !modality || c.modalidad === modality,
   );
   async function apply(e) {
     e.preventDefault();
@@ -76,13 +78,6 @@ export default function Calls() {
         <div>
           <div className="work-toolbar">
             <Field
-              label="Buscar convocatoria"
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Nombre o código"
-            />
-            <Field
               label="Modalidad"
               as="select"
               value={modality}
@@ -99,22 +94,19 @@ export default function Calls() {
           <LoadState state={state} empty="No hay convocatorias registradas">
             <p className="work-help" role="status">
               {rows.length} convocatorias
-              {search || modality
-                ? " coinciden con los filtros"
+              {modality
+                ? " coinciden con la modalidad seleccionada"
                 : " registradas"}
               .
             </p>
             {!rows.length && (
               <p>
-                Prueba otro nombre o modalidad.{" "}
+                Prueba otra modalidad.{" "}
                 <button
                   className="text-link"
-                  onClick={() => {
-                    setSearch("");
-                    setModality("");
-                  }}
+                  onClick={() => setModality("")}
                 >
-                  Limpiar filtros
+                  Mostrar todas
                 </button>
               </p>
             )}
@@ -135,8 +127,8 @@ export default function Calls() {
                     </Status>
                     <dl className="work-meta">
                       <div>
-                        <dt>Apoyo por convocatoria</dt>
-                        <dd>{money(c.amount)}</dd>
+                        <dt>Periodo</dt>
+                        <dd>{c.periodo_actual || "septiembre - diciembre 2026"}</dd>
                       </div>
                       <div>
                         <dt>Promedio mínimo</dt>
@@ -147,6 +139,11 @@ export default function Calls() {
                         <dd>{date(c.end_date)}</dd>
                       </div>
                     </dl>
+                    {user.role === "estudiante" && existingForPeriod(c) && (
+                      <p style={{ margin: "6px 0 0 0", fontSize: "0.8125rem", color: "#854d0e", fontWeight: 600 }}>
+                        Ya te postulaste en este periodo (Folio {existingForPeriod(c).folio}). Solo se permite una beca por periodo.
+                      </p>
+                    )}
                   </div>
                   <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
                     <button
@@ -193,6 +190,10 @@ export default function Calls() {
           <p>{selected.description}</p>
           <dl className="work-meta">
             <div>
+              <dt>Periodo</dt>
+              <dd>{selected.periodo_actual || "septiembre - diciembre 2026"}</dd>
+            </div>
+            <div>
               <dt>Apertura</dt>
               <dd>{date(selected.start_date)}</dd>
             </div>
@@ -201,26 +202,34 @@ export default function Calls() {
               <dd>{date(selected.end_date)}</dd>
             </div>
             <div>
-              <dt>Apoyo</dt>
-              <dd>{money(selected.amount)}</dd>
-            </div>
-            <div>
-              <dt>Cupo</dt>
-              <dd>{selected.slots} apoyos</dd>
-            </div>
-            <div>
               <dt>Promedio mínimo</dt>
               <dd>{selected.min_gpa}</dd>
             </div>
           </dl>
           <section className="work-section">
-            <h3>Documentos para revisión</h3>
+            <h3>Requisitos y documentación</h3>
             <ul>
-              {DOCUMENTOS_BECA.filter((d) => d.required).map((d) => (
-                <li key={d.id}>{d.name}</li>
-              ))}
+              {selected.modalidad === "academica" && (
+                <li>Promedio mínimo de {selected.min_gpa} en el periodo anterior (verificado por Becas).</li>
+              )}
+              {selected.modalidad === "escasos_recursos" && (
+                <li>Anexo 1 (Carta bajo protesta de decir verdad firmada con tinta azul) y Estudio Socioeconómico.</li>
+              )}
+              {selected.modalidad === "alimenticia" && (
+                <li>Valoración médica del área de Enfermería UTO y Estudio Socioeconómico (exclusiva presencial).</li>
+              )}
+              {selected.modalidad === "hijos_personal" && (
+                <li>Acta de nacimiento del estudiante y Constancia laboral emitida por Recursos Humanos UTO.</li>
+              )}
+              <li>Si cursas en sistema Mixto (Híbrido): Constancia laboral entregada a tu Coordinador.</li>
             </ul>
           </section>
+          {user.role === "estudiante" && existingForPeriod(selected) && (
+            <p className="alert error" style={{ marginBottom: "12px" }}>
+              Solo puedes postularte a una beca por periodo ({selected.periodo_actual}). Ya registraste la solicitud{" "}
+              <strong>{existingForPeriod(selected).folio}</strong>.
+            </p>
+          )}
           <div className="work-actions">
             <button
               className="button button-secondary"
@@ -230,7 +239,7 @@ export default function Calls() {
             </button>
             {user.role === "estudiante" && (
               <button
-                disabled={!selected.accepting}
+                disabled={!selected.accepting || Boolean(existingForPeriod(selected))}
                 className="button button-primary"
                 onClick={() => {
                   mutation.clear();
@@ -238,7 +247,7 @@ export default function Calls() {
                   setSelected(null);
                 }}
               >
-                Solicitar este apoyo
+                {existingForPeriod(selected) ? "Ya postulado en este periodo" : "Solicitar este apoyo"}
               </button>
             )}
           </div>
@@ -256,6 +265,7 @@ export default function Calls() {
               setApplying(null);
               setCreatedApp(app);
               state.refresh();
+              myAppsState.refresh();
             }}
             onCancel={() => setApplying(null)}
           />
